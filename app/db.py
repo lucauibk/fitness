@@ -307,6 +307,9 @@ MIGRATIONS = {
                  # Fasten-Berater: Selbstauskunft (kommagetrennt, siehe FASTING_FLAGS) und
                  # gewuenschtes Essensfenster (morgens | abends | egal; NULL = keine Angabe)
                  "fasting_flags": "TEXT", "eating_window_pref": "TEXT",
+                 # Fasten-Quiz: typische Uhrzeit der letzten Mahlzeit abends / ersten morgens (volle Stunde,
+                 # Mitte des gewaehlten Bereichs) und bisherige Fastenerfahrung (nie | probiert | regelmaessig)
+                 "fasting_last_meal": "INTEGER", "fasting_first_meal": "INTEGER", "fasting_experience": "TEXT",
                  # Tempo des Ziels bei Abnehmen/Aufbau (sanft | standard | zuegig; NULL = standard)
                  "nutrition_pace": "TEXT"},
     # Empfohlene Satzpause je Uebung
@@ -403,6 +406,7 @@ def parse_focus(value):
 # Selbstauskunft, bei der Fasten nicht empfohlen wird (Reihenfolge = Speicherreihenfolge)
 FASTING_FLAGS = ("pregnant", "eating_disorder", "diabetes_meds")
 EATING_WINDOWS = ("morgens", "abends", "egal")
+FASTING_EXPERIENCE = ("nie", "probiert", "regelmaessig")
 
 
 def parse_flags(value):
@@ -636,7 +640,8 @@ WRITABLE = {
                  "days_per_week", "session_minutes", "limitations", "train_weekdays", "focus",
                  "activity_level", "kcal_goal", "protein_goal", "carbs_goal", "fat_goal",
                  "nutrition_auto", "water_goal_ml", "motivation", "fasting_kind", "fasting_hours",
-                 "fasting_flags", "eating_window_pref", "nutrition_pace"),
+                 "fasting_flags", "eating_window_pref", "nutrition_pace",
+                 "fasting_last_meal", "fasting_first_meal", "fasting_experience"),
     "exercises": ("name", "muscle_group", "unit", "archived", "pattern", "kind",
                   "instructions", "mistakes", "muscles_primary", "muscles_secondary",
                   "equipment", "video_query"),

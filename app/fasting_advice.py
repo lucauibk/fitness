@@ -188,6 +188,60 @@ def _checkin_warnings(checkins, now):
     return out
 
 
+# ------------------------------------------------------------- Einstieg nach Alltag
+# Einstiegsstufen in der Reihenfolge, in der man sie steigert (18:6 und mehr nur ueber den Verlauf)
+STEPS = ("12:12", "14:10", "16:8")
+STEP_HOURS = tuple(fasting.KINDS[k] for k in STEPS)
+STEP_UP_BY = 2            # so viele Stunden ueber der heutigen Essenspause: ein sanfter Schritt
+BEGINNER_CAP_HOURS = 14   # ohne Fastenerfahrung hoechstens 14:10 – ausser die tatsaechliche Pause ist schon laenger
+MISSING_CAP_HOURS = 14    # ohne Alter/Groesse/Gewicht kann die Sperre nicht geprueft werden: sanft bleiben
+MISSING_CAP = "14:10"
+
+
+def natural_fast_hours(profile):
+    """Wie lange man heute schon nichts isst: von der letzten Mahlzeit abends bis zur ersten morgens.
+    None, wenn eine der beiden Angaben fehlt."""
+    last, first = profile.get("fasting_last_meal"), profile.get("fasting_first_meal")
+    if not last or not first:
+        return None
+    return max(0, 24 - int(last) + int(first))
+
+
+def start_kind(profile, cap=None):
+    """Einstiegsstufe aus dem Alltag, nicht fuer alle gleich: Die heutige Essenspause plus zwei Stunden,
+    gedeckelt nach Fastenerfahrung. Rueckgabe: (Fastenart, [Begruendungen]).
+
+    Ohne Zeitangaben entscheidet allein die Erfahrung (nie: 12:12, probiert: 14:10, regelmaessig: 16:8)."""
+    exp = profile.get("fasting_experience")
+    gap = natural_fast_hours(profile)
+    cap_hours = {"regelmaessig": 16}.get(exp, BEGINNER_CAP_HOURS)
+    if gap is not None:
+        # Wer ohnehin schon laenger pausiert, darf bei dem bleiben, was er tut – aber nicht ueber 16 h
+        cap_hours = min(16, max(cap_hours, max((h for h in STEP_HOURS if h <= gap), default=0)))
+    if cap is not None:
+        cap_hours = min(cap_hours, cap)
+    if gap is None:
+        want = {"nie": 12, "regelmaessig": 16}.get(exp, 14)
+    else:
+        want = gap + STEP_UP_BY
+    hours = max((h for h in STEP_HOURS if h <= min(want, cap_hours)), default=STEP_HOURS[0])
+    kind = STEPS[STEP_HOURS.index(hours)]
+    why = []
+    if gap is not None:
+        last, first = int(profile["fasting_last_meal"]), int(profile["fasting_first_meal"])
+        why.append(f"Du isst abends meist bis etwa {last} Uhr und morgens ab etwa {first} Uhr – das sind schon "
+                   f"rund {gap} Stunden Pause. {kind} ist dafür ein sanfter Schritt, kein Sprung.")
+    else:
+        why.append("Ohne Angaben zu deinen Essenszeiten starte ich nach deiner Erfahrung. "
+                   "Mit den Zeiten im Assistenten wird die Empfehlung genauer.")
+    if exp == "nie" and hours < 16:
+        why.append("Ohne Fastenerfahrung ist ein kurzes Fenster der bessere Start: Es zählt, dass du es "
+                   "durchhältst, nicht wie lang es ist.")
+    elif exp == "regelmaessig" and hours >= 16:
+        why.append("Du hast schon Erfahrung mit Fasten, deshalb ist 16:8 ein realistischer Startpunkt.")
+    return kind, why
+
+
 # ------------------------------------------------------------- Entscheidung
 def recommend(profile, weight_kg, history, workouts, now, checkins=None):
     """Regelentscheidung. profile: Zeile aus profiles; history: fasting.history (neueste zuerst);
@@ -207,11 +261,11 @@ def recommend(profile, weight_kg, history, workouts, now, checkins=None):
     b = bmi(profile, weight_kg)
 
     if missing:
-        kind = "14:10"
         names = ", ".join(MISSING_LABELS[m] for m in missing)
-        warnings.append(f"Es fehlen Angaben ({names}), deshalb kann ich nur den Einstieg 14:10 "
-                        "empfehlen. Ergänze sie im Profil, um mehr zu bekommen.")
-        reasons.append("14:10 ist der sanfte Einstieg: 14 Stunden ohne Essen, 10 Stunden Essensfenster.")
+        warnings.append(f"Es fehlen Angaben ({names}), deshalb bleibt die Empfehlung beim sanften Bereich "
+                        f"(höchstens {MISSING_CAP}). Ergänze sie im Profil, um mehr zu bekommen.")
+        kind, why = start_kind(profile, cap=MISSING_CAP_HOURS)
+        reasons.extend(why)
     elif q["hits"] >= STEP_UP_HITS and q["total"] >= STEP_UP_HITS:
         kind = "16:8"
         reasons.append(f"Du hast das Ziel bei {q['hits']} der letzten {q['total']} Fasten erreicht: "
@@ -223,13 +277,11 @@ def recommend(profile, weight_kg, history, workouts, now, checkins=None):
                        "geschafft, bist erfahren, dein BMI liegt über 20 und dein Ziel ist Fettabbau: "
                        "18:6 ist möglich.", EVIDENCE_ADVANCED]
     else:
-        kind = "14:10"
-        if q["total"] == 0:
-            reasons.append("Der Einstieg ist 14:10: 14 Stunden ohne Essen, 10 Stunden Essensfenster.")
-        else:
+        kind, why = start_kind(profile)
+        reasons.extend(why)
+        if q["total"]:
             reasons.append(f"Du hast das Ziel bei {q['hits']} der letzten {q['total']} Fasten erreicht. "
-                           f"Für den nächsten Schritt brauchst du mindestens {STEP_UP_HITS} "
-                           f"von {STEP_UP_OF}: bleib bei 14:10.")
+                           f"Für den nächsten Schritt brauchst du mindestens {STEP_UP_HITS} von {STEP_UP_OF}.")
 
     if goal == "aufbau":
         reasons.append("Beim Muskelaufbau ist 16:8 die Obergrenze: Ein kürzeres Essensfenster macht es "
@@ -251,7 +303,11 @@ def recommend(profile, weight_kg, history, workouts, now, checkins=None):
         warnings.append(EVIDENCE_ADVANCED)
     if goal == "aufbau" and chosen and chosen > 16:
         warnings.append("Für den Muskelaufbau ist ein Essensfenster unter 8 Stunden ungünstig: Eiweiß und Kalorien sind schwerer zu erreichen.")
-    warnings.extend(_checkin_warnings(checkins, now))
+    strain = _checkin_warnings(checkins, now)
+    warnings.extend(strain)
+    if strain and kind in STEPS and STEPS.index(kind) > 0 and not q["hits"] >= STEP_UP_HITS:
+        kind = STEPS[STEPS.index(kind) - 1]   # schlechter Schlaf / viel Stress: eine Stufe sanfter
+        reasons.append(f"Wegen Schlaf und Stress der letzten Tage eine Stufe sanfter: {kind}.")
     return {"allowed": True, "kind": kind, "reasons": reasons, "warnings": warnings, "blocked": [],
             "missing": missing}
 

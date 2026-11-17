@@ -540,6 +540,12 @@ const WINDOW_CHOICES = [
   ["abends", "Eher spät", "Kein Frühstück, dafür bis in den Abend"],
   ["egal", "Egal", "Passt sich meinem Alltag an"],
 ];
+// Quiz: Uhrzeiten als Bereiche (gespeichert wird die Mitte als volle Stunde) und Erfahrung
+const LAST_MEAL = [[17, "Vor 18 Uhr"], [19, "18–20 Uhr"], [21, "20–22 Uhr"], [23, "Nach 22 Uhr"]];
+const FIRST_MEAL = [[6, "Vor 7 Uhr"], [8, "7–9 Uhr"], [10, "9–11 Uhr"], [12, "Nach 11 Uhr"]];
+const FAST_EXPERIENCE = [["nie", "Noch nie", "Ich fange bei null an"],
+  ["probiert", "Schon mal probiert", "Aber nicht dauerhaft"],
+  ["regelmaessig", "Regelmäßig", "Ich lasse oft 14 Stunden oder länger nichts essen"]];
 const CUSTOM_MIN = 1, CUSTOM_MAX = 48;
 
 /** Fastenart-Assistent als Sheet. onDone: nach dem Uebernehmen oder Ausschalten (z. B. Karte neu laden). */
@@ -551,13 +557,14 @@ export async function openFastAssistant({ onDone } = {}) {
     return toast(e.offline ? "Der Assistent braucht eine Verbindung." : e.message, { error: true });
   }
   const st = { step: 0, profile, rec, flags: [...(profile.fasting_flags || [])], pref: profile.eating_window_pref || null,
-    choice: null, hours: profile.fasting_hours || 16, busy: false };
+    choice: null, hours: profile.fasting_hours || 16, busy: false,
+    last: profile.fasting_last_meal || null, first: profile.fasting_first_meal || null, exp: profile.fasting_experience || null };
   const sheet = openSheet({ title: "Welche Fastenart passt zu mir?", body: "", footer: " " });
   const body = $(".sheet-body", sheet);
   const foot = $(".sheet-foot", sheet);
   body.classList.add("fast-assist");   // Bereichs-CSS (fasten.css) nur fuer dieses Sheet
 
-  const bar = () => `<div class="steps-bar" role="img" aria-label="Schritt ${st.step + 1} von 3">${
+  const bar = () => `<div class="steps-bar" role="img" aria-label="Schritt ${Math.min(st.step + 1, 3)} von 3">${
     [0, 1, 2].map((i) => `<i${i <= st.step ? ' class="on"' : ""}></i>`).join("")}</div>`;
   const protocol = (kind) => st.rec.protocols.find((p) => p.kind === kind);
   const chosenHours = () => (st.choice === "custom" ? Number(st.hours) : protocol(st.choice)?.hours);
@@ -571,13 +578,26 @@ export async function openFastAssistant({ onDone } = {}) {
         <p class="hint">Nichts davon? Dann einfach weiter. Die Angaben nutzt nur diese Empfehlung – sie gehen nicht an den Coach.</p>`;
       foot.innerHTML = `<button type="button" class="btn primary" data-next ${st.busy ? "disabled" : ""}>Weiter</button>`;
     } else if (st.step === 1) {
-      body.innerHTML = `${bar()}<h3 class="form-section">Schritt 2 von 3 · Essensfenster</h3>
-        <p>Wann isst du am liebsten?</p>
+      const pick = (list, key, value) => `<div class="choice-grid">${list.map(([v, label]) => `<button type="button" class="choice"
+        data-${key}="${v}" aria-pressed="${value === v}"><b>${label}</b></button>`).join("")}</div>`;
+      body.innerHTML = `${bar()}<h3 class="form-section">Schritt 2 von 3 · Dein Alltag</h3>
+        <p>Wann isst du heute normalerweise? Daraus ergibt sich, wie lange du ohnehin schon nichts isst – von dort aus gehe ich nur einen kleinen Schritt weiter.</p>
+        <h4 class="form-section">Letzte Mahlzeit am Abend</h4>${pick(LAST_MEAL, "last", st.last)}
+        <h4 class="form-section">Erste Mahlzeit am Morgen</h4>${pick(FIRST_MEAL, "first", st.first)}
+        ${st.last && st.first ? `<p class="hint">Das sind rund ${Math.max(0, 24 - st.last + st.first)} Stunden Pause über Nacht.</p>` : ""}`;
+      foot.innerHTML = `<button type="button" class="btn ghost" data-back>Zurück</button>
+        <button type="button" class="btn primary" data-next ${st.busy || !st.last || !st.first ? "disabled" : ""}>Weiter</button>`;
+    } else if (st.step === 2) {
+      body.innerHTML = `${bar()}<h3 class="form-section">Schritt 3 von 3 · Erfahrung und Wunsch</h3>
+        <p>Hast du schon Erfahrung mit Fasten?</p>
+        <div class="choice-grid">${FAST_EXPERIENCE.map(([k, label, text]) => `<button type="button" class="choice"
+          data-exp="${k}" aria-pressed="${st.exp === k}"><b>${label}</b><small>${text}</small></button>`).join("")}</div>
+        <h4 class="form-section">Wann isst du am liebsten?</h4>
         <div class="choice-grid">${WINDOW_CHOICES.map(([k, label, text]) => `<button type="button" class="choice"
           data-pref="${k}" aria-pressed="${st.pref === k}"><b>${label}</b><small>${text}</small></button>`).join("")}</div>
-        <p class="hint">Das ist nur ein Wunsch – die Empfehlung richtet sich nach deinem Fasten-Verlauf, deinem Ziel und deinen Angaben im Profil.</p>`;
+        <p class="hint">Der Wunsch bestimmt nur, wo im Tag dein Essensfenster liegt – die Länge richtet sich nach deinem Alltag, deiner Erfahrung und deinem Verlauf.</p>`;
       foot.innerHTML = `<button type="button" class="btn ghost" data-back>Zurück</button>
-        <button type="button" class="btn primary" data-next ${st.busy ? "disabled" : ""}>Empfehlung ansehen</button>`;
+        <button type="button" class="btn primary" data-next ${st.busy || !st.exp ? "disabled" : ""}>Empfehlung ansehen</button>`;
     } else if (!st.rec.allowed) {
       body.innerHTML = `${bar()}<h3 class="form-section">Ergebnis</h3>
         <p><b>Intervallfasten wird für dich nicht empfohlen.</b></p>
@@ -643,23 +663,39 @@ export async function openFastAssistant({ onDone } = {}) {
     const t = ev.target;
     const pref = t.closest("[data-pref]");
     if (pref) { st.pref = pref.dataset.pref; return paint(); }
+    const last = t.closest("[data-last]");
+    if (last) { st.last = Number(last.dataset.last); return paint(); }
+    const first = t.closest("[data-first]");
+    if (first) { st.first = Number(first.dataset.first); return paint(); }
+    const exp = t.closest("[data-exp]");
+    if (exp) { st.exp = exp.dataset.exp; return paint(); }
     const kind = t.closest("[data-kind]");
     if (kind) { st.choice = kind.dataset.kind; return paint(); }
     // Mit Flag wurde das Essensfenster uebersprungen: Zurueck geht dann direkt zum Kurz-Check
-    if (t.closest("[data-back]")) { st.step = st.step === 2 && st.flags.length ? 0 : st.step - 1; return paint(); }
+    if (t.closest("[data-back]")) { st.step = st.step === 3 && st.flags.length ? 0 : st.step - 1; return paint(); }
     if (t.closest("[data-next]")) {
       return guarded(async () => {
         if (st.step === 0) {
           if (!sameList(st.flags, st.profile.fasting_flags || [])) await save({ fasting_flags: st.flags });
-          if (st.flags.length) {          // Sperre: kein Essensfenster mehr abfragen
+          if (st.flags.length) {          // Sperre: nichts weiter abfragen
             st.rec = await api("fasting/recommendation");
-            st.step = 2;
+            st.step = 3;
           } else st.step = 1;
-        } else {
-          if (st.pref && st.pref !== st.profile.eating_window_pref) await save({ eating_window_pref: st.pref });
-          st.rec = await api("fasting/recommendation");
+        } else if (st.step === 1) {
+          const patch = {};
+          if (st.last !== st.profile.fasting_last_meal) patch.fasting_last_meal = st.last;
+          if (st.first !== st.profile.fasting_first_meal) patch.fasting_first_meal = st.first;
+          if (Object.keys(patch).length) await save(patch);
           st.step = 2;
+        } else {
+          const patch = {};
+          if (st.exp !== st.profile.fasting_experience) patch.fasting_experience = st.exp;
+          if (st.pref && st.pref !== st.profile.eating_window_pref) patch.eating_window_pref = st.pref;
+          if (Object.keys(patch).length) await save(patch);
+          st.rec = await api("fasting/recommendation");
+          st.step = 3;
         }
+        st.choice = null;   // neue Angaben, neue Empfehlung: nicht die alte Wahl mitschleppen
         if (st.rec.allowed && !st.choice) st.choice = st.rec.kind;
       });
     }

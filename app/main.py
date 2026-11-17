@@ -192,6 +192,9 @@ class ProfileIn(BaseModel):
     fasting_flags: Optional[List[Literal[tuple(db.FASTING_FLAGS)]]] = Field(  # type: ignore[valid-type]
         None, max_length=len(db.FASTING_FLAGS))
     eating_window_pref: Optional[Literal[tuple(db.EATING_WINDOWS)]] = None  # type: ignore[valid-type]
+    fasting_last_meal: Optional[int] = Field(None, ge=15, le=24)    # Uhrzeit der letzten Mahlzeit abends
+    fasting_first_meal: Optional[int] = Field(None, ge=4, le=14)    # Uhrzeit der ersten Mahlzeit morgens
+    fasting_experience: Optional[Literal[tuple(db.FASTING_EXPERIENCE)]] = None  # type: ignore[valid-type]
     nutrition_pace: Optional[Literal[tuple(nutrition.PACES)]] = None  # type: ignore[valid-type]
 
 
