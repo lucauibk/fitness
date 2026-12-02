@@ -60,7 +60,8 @@ def ask(prompt, max_tokens=500, images=()):
         return {"error": f"KI gerade nicht erreichbar (HTTP {e.code})."}
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         log.warning("KI nicht erreichbar: %s", e)
-        return {"error": "KI gerade nicht erreichbar – der Pi hat vermutlich kein Internet."}
+        # nicht pauschal "kein Internet" raten: Ausfall bei Anthropic sieht genauso aus
+        return {"error": "KI gerade nicht erreichbar (keine Verbindung zu Anthropic) – später noch einmal versuchen."}
     text = "".join(part.get("text", "") for part in data.get("content", [])
                    if part.get("type") == "text")
     text = _clean(text)

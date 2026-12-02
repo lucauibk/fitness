@@ -598,3 +598,35 @@ def test_trend_abnehmen_ohne_fortschritt_vergroessert_das_defizit(profile_id):
 
 def test_trend_ohne_gewichtsverlauf_ist_null(profile_id):
     assert _aufbau(profile_id)["breakdown"]["trend_adjust"] == 0
+
+
+# ---- Meldung bei Verbindungsfehlern: Stoerung bei OFF vs. kein Internet ----
+import urllib.error as _ue
+
+from app import nutrition as _nut
+
+
+def _boom(*a, **k):
+    raise _ue.URLError("timed out")
+
+
+def test_off_outage_is_not_reported_as_missing_internet(monkeypatch):
+    monkeypatch.setattr(_nut.urllib.request, "urlopen", _boom)
+    monkeypatch.setattr(_nut, "_internet_ok", lambda timeout=3: True)
+    try:
+        _nut._get("https://world.openfoodfacts.org/x")
+    except _nut.FoodError as e:
+        assert "Störung" in str(e) and "kein Internet" not in str(e)
+    else:
+        raise AssertionError("FoodError erwartet")
+
+
+def test_missing_internet_is_reported(monkeypatch):
+    monkeypatch.setattr(_nut.urllib.request, "urlopen", _boom)
+    monkeypatch.setattr(_nut, "_internet_ok", lambda timeout=3: False)
+    try:
+        _nut._get("https://world.openfoodfacts.org/x")
+    except _nut.FoodError as e:
+        assert "kein Internet" in str(e)
+    else:
+        raise AssertionError("FoodError erwartet")
