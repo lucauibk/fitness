@@ -192,7 +192,9 @@ function openForm({ values = {}, date = null, source = "manuell", dropped = [], 
       const res = await outbox.send({ path: "measurements", body });
       if (clientId && openQr() && vicoachClientId(openQr().measurementId) === clientId) prefs.set("vicoachQr", null);
       closeSheet();
-      toast(res.queued ? "Gespeichert – wird gesendet, sobald wieder Verbindung da ist" : "Messung gespeichert");
+      // created=false: dieselbe Studio-Messung lag schon auf dem Server (z. B. von einem anderen Gerät)
+      toast(res.queued ? "Gespeichert – wird gesendet, sobald wieder Verbindung da ist"
+        : res.data?.created === false ? "Diese Messung war schon gespeichert." : "Messung gespeichert");
       window.dispatchEvent(new CustomEvent("data-changed"));
     } catch (e) { formError(form, e); }
   });
@@ -288,11 +290,13 @@ function openQrSheet(qr) {
         <li>Dort das Ergebnis öffnen, einen Screenshot machen und hier einlesen.</li>
       </ol>
       ${qr.url ? `<a class="btn ghost" href="${esc(qr.url)}" target="_blank" rel="noopener noreferrer">In ViCoach öffnen</a>` : ""}
-      <p class="hint">ViCoach hat keine Schnittstelle, darum kommen die Werte über den Screenshot.
+      <p class="hint">ViCoach hat keine Schnittstelle, darum kommen die Werte über den Screenshot
+        (braucht Verbindung), oder du tippst sie selbst ab – das geht auch offline.
         Der QR-Code sorgt dafür, dass dieselbe Messung nicht doppelt gespeichert wird.</p>`,
     footer: `<button type="button" class="btn danger ghost" data-qr-drop>Verwerfen</button>
       <span class="grow"></span>
-      ${data.ai_available ? `<button type="button" class="btn primary" data-qr-scan>${icon("camera")} Screenshot einlesen</button>`
+      ${data.ai_available ? `<button type="button" class="btn ghost" data-qr-hand>Werte eintragen</button>
+        <button type="button" class="btn primary" data-qr-scan>${icon("camera")} Screenshot einlesen</button>`
         : `<button type="button" class="btn primary" data-qr-hand>Werte eintragen</button>`}`,
   });
   $("[data-qr-scan]", sheet)?.addEventListener("click", () => { closeSheet(false, { replacing: true }); openScan(qr); });

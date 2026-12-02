@@ -28,6 +28,19 @@ const QR = { formats: ["qr_code"], zxing: ["QR_CODE"], label: "QR-Code", manual:
 export const scanBarcode = () => scan(BARCODE);
 export const scanQr = () => scan(QR);
 
+/** Formate des Modus, die der eingebaute BarcodeDetector kann. Leer, wenn es ihn nicht gibt
+ *  oder er keines davon kennt (Desktop-Chrome ohne Erkennung, Android ohne Play-Dienste):
+ *  dann übernimmt ZXing, statt mit leerer Formatliste an einem TypeError zu scheitern. */
+async function nativeFormats(mode) {
+  if (!("BarcodeDetector" in window)) return [];
+  try {
+    const supported = await window.BarcodeDetector.getSupportedFormats?.();
+    return supported ? mode.formats.filter((f) => supported.includes(f)) : mode.formats;
+  } catch {
+    return [];
+  }
+}
+
 function scan(mode) {
   return new Promise((resolve) => {
     const overlay = document.createElement("div");
@@ -98,9 +111,9 @@ function scan(mode) {
         return;
       }
       try {
-        if ("BarcodeDetector" in window) {
-          const supported = await window.BarcodeDetector.getSupportedFormats?.() || mode.formats;
-          const detector = new window.BarcodeDetector({ formats: mode.formats.filter((f) => supported.includes(f)) });
+        const formats = await nativeFormats(mode);
+        if (formats.length) {
+          const detector = new window.BarcodeDetector({ formats });
           stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
           // Abgebrochen, waehrend die Kamera noch startete: sofort wieder aus (Kamera-LED).
           if (done) { stream.getTracks().forEach((t) => t.stop()); return; }
