@@ -161,6 +161,23 @@ MUSCLE_STABLE_KG = 1.0      # BIA-Genauigkeit: kleinere Aenderungen sind Rausche
 GOAL_RATE = {"abnehmen": (-1.0, -0.25), "aufbau": (0.1, 0.5), "kraft": (0.0, 0.5),
              "fitness": (-0.25, 0.25)}
 GOAL_LABELS = {"abnehmen": "Abnehmen", "aufbau": "Aufbau", "kraft": "Kraft", "fitness": "Halten"}
+# Veraenderung ueber feste Zeitraeume (Wochen) fuer die Anzeige "Entwicklung" im Koerper-Tab.
+# Je Zeitraum dieselbe Ausgleichsgerade wie oben; 12 Wochen entspricht genau `change`.
+PERIOD_WEEKS = (4, 12)
+# Kleinere Aenderungen sind keine Aussage. BIA-Waagen: Muskelmasse etwa +-1 kg, Koerperfett etwa
+# +-2 Prozentpunkte (wie in body_advice.SYSTEM); Massband etwa +-1 cm bei Wiederholung. Gewicht:
+# bewusst gesetzte Schwelle von 0,5 kg – Wasser und Darminhalt verschieben Einzelwerte um 1-2 kg,
+# die Ausgleichsgerade glaettet das, ueber wenige Messungen aber nicht vollstaendig.
+NOISE = {"weight_kg": 0.5, "body_fat_pct": 2.0, "muscle_mass_kg": MUSCLE_STABLE_KG, "waist_cm": 1.0,
+         "hip_cm": 1.0, "chest_cm": 1.0, "arm_cm": 1.0, "thigh_cm": 1.0}
+# Welche Richtung zum Ziel passt (+1 steigen, -1 sinken); fehlt ein Wert, ist die Richtung
+# fuer dieses Ziel kein Kriterium (z. B. Gewicht beim Halten, Taille beim Aufbau).
+GOAL_DIRECTION = {
+    "abnehmen": {"weight_kg": -1, "body_fat_pct": -1, "muscle_mass_kg": 1, "waist_cm": -1, "hip_cm": -1},
+    "aufbau": {"weight_kg": 1, "muscle_mass_kg": 1, "chest_cm": 1, "arm_cm": 1, "thigh_cm": 1},
+    "kraft": {"muscle_mass_kg": 1},
+    "fitness": {"body_fat_pct": -1, "muscle_mass_kg": 1, "waist_cm": -1},
+}
 
 
 def _daily(points):
@@ -191,6 +208,33 @@ def _fit(window):
     var = sum((x - mx) ** 2 for x in xs)
     slope = sum((x - mx) * (v - my) for x, (_, v) in zip(xs, window)) / var if var else 0.0
     return slope, my + slope * (xs[-1] - mx)
+
+
+def _period(key, daily, weeks, goal):
+    """Veraenderung ueber die letzten `weeks` Wochen bis zur juengsten Messung (Ausgleichsgerade),
+    None bei zu wenig Messungen. within_noise: kleiner als die Messungenauigkeit – dann gibt es
+    auch kein Urteil zum Ziel. fit: "passt" | "gegenlaeufig" | None (kein Kriterium fuers Ziel)."""
+    start = daily[-1][0] - timedelta(days=weeks * 7)
+    win = [(d, v) for d, v in daily if d >= start]
+    if not _enough(win):
+        return None
+    span = (win[-1][0] - win[0][0]).days
+    delta = round(_fit(win)[0] * span, 1) + 0.0   # + 0.0: keine "-0,0" in der Anzeige
+    within = abs(delta) < NOISE[key]
+    want = GOAL_DIRECTION[goal].get(key)
+    fit = None if within or not want else "passt" if delta * want > 0 else "gegenlaeufig"
+    return {"window_weeks": weeks, "weeks": round(span / 7), "delta": delta, "within_noise": within, "fit": fit}
+
+
+def _periods(key, daily, goal):
+    """Alle Zeitraeume mit genug Messungen. Reicht der Verlauf fuer einen laengeren Zeitraum nicht
+    weiter zurueck als fuer den kuerzeren, waere es dieselbe Zahl zweimal – dann nur der kuerzere."""
+    out = []
+    for weeks in PERIOD_WEEKS:
+        p = _period(key, daily, weeks, goal)
+        if p and not (out and out[-1]["weeks"] == p["weeks"]):
+            out.append(p)
+    return out
 
 
 def _classify(goal, pct):
@@ -239,7 +283,9 @@ def _verdict(goal, weight_window, muscle_window):
 def trend(series, goal, today=None):
     """Einordnung der Verlaeufe (`history()["series"]`) gegenueber dem Profilziel.
     Rueckgabe: {"metrics": {key: {...}}, "verdict": {...} | None}
-    metrics: value (Gerade am letzten Tag), since_last {delta, days}, change {delta, weeks} ueber das Fenster, stale, noisy."""
+    metrics: value (Gerade am letzten Tag), since_last {delta, days}, change {delta, weeks} ueber das Fenster, stale, noisy,
+    since_last_noise (Unterschied kleiner als die Messungenauigkeit) und periods (je PERIOD_WEEKS, siehe _period).
+    Der taegliche Coach (summary) liest davon nur change, stale und noisy."""
     today = today or stats.today()
     goal = goal if goal in GOAL_RATE else "fitness"
     metrics, windows = {}, {}
@@ -258,7 +304,9 @@ def trend(series, goal, today=None):
             span = (win[-1][0] - win[0][0]).days
             change = {"delta": round(slope * span, 1), "weeks": round(span / 7)}
         metrics[key] = {"value": round(value, 1), "since_last": since_last, "change": change,
-                        "stale": (today - last[0]).days > STALE_DAYS, "noisy": key in NOISY_KEYS}
+                        "stale": (today - last[0]).days > STALE_DAYS, "noisy": key in NOISY_KEYS,
+                        "since_last_noise": None if since_last is None else abs(since_last["delta"]) < NOISE[key],
+                        "periods": _periods(key, daily, goal)}
     verdict = None
     if "weight_kg" in metrics:
         if metrics["weight_kg"]["stale"]:

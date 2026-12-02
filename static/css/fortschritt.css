@@ -107,3 +107,10 @@
 #view-fortschritt .body-grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 #view-fortschritt .body-grid.three .eyebrow { text-transform: none; letter-spacing: 0; font-size: var(--fs-xs); overflow-wrap: normal; hyphens: none; }
 .card > .btn-row .btn { flex: 1; justify-content: center; }
+
+/* Koerper: Entwicklung (Veraenderung seit letzter Messung, 4 und 12 Wochen) */
+#view-fortschritt .dev-meta { gap: 2px var(--s3); }
+#view-fortschritt .dev { display: inline-flex; align-items: center; gap: 2px; color: var(--text); font-variant-numeric: tabular-nums; }
+#view-fortschritt .dev.muted { color: var(--muted); }
+#view-fortschritt .dev.good .icon { color: var(--ok); }
+#view-fortschritt .dev.warn .icon { color: var(--soon); }
