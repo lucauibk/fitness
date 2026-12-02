@@ -839,6 +839,27 @@ function render() {
 const visibleEntries = () => Object.values(data.meals).flatMap((m) => m.entries)
   .filter((e) => !isPendingDelete(`food-log/${e.id}`));
 
+/** Mehrere Eintraege in eine Mahlzeit des angezeigten Tages – jeder einzeln durch den Ausgang,
+ *  also auch offline. items: [{ food_id, grams, name, kcal }] oder Schnelleintraege
+ *  [{ name, kcal, protein, carbs, fat }]. Rueckgabe: wie viele in den Ausgang gelegt wurden. */
+async function logItems(items, meal) {
+  let queued = 0;
+  try {
+    for (const it of items) {
+      const what = it.food_id ? { food_id: it.food_id, grams: it.grams }
+        : { name: it.name, kcal: it.kcal, protein: it.protein, carbs: it.carbs, fat: it.fat };
+      const res = await outbox.send({ path: "food-log", body: {
+        profile_id: getProfile(), ...what, meal, date: entryDay(data?.date),
+        client_id: outbox.uuid(), preview: { name: it.name, kcal: Math.round(it.kcal || 0) } } });
+      if (res.queued) queued += 1;
+    }
+  } finally {
+    // auch nach einem Fehler mittendrin: was schon eingetragen ist, soll die Seite zeigen
+    window.dispatchEvent(new CustomEvent("data-changed"));
+  }
+  return queued;
+}
+
 /** Dieselbe Mahlzeit wie am Vortag eintragen – das Fruehstueck ist oft jeden Tag gleich.
  *  Jeder Eintrag geht einzeln durch den Ausgang, also auch offline. */
 async function copyMeal(meal, btn) {
@@ -854,21 +875,10 @@ async function copyMeal(meal, btn) {
     }
     const entries = (before.meals[meal]?.entries || []).filter((e) => e.food_id || isQuick(e));
     if (!entries.length) return toast(`Am Vortag ist bei „${MEALS[meal]}“ nichts eingetragen.`, { error: true });
-    let queued = 0;
-    try {
-      for (const e of entries) {
-        const what = isQuick(e)
-          ? { name: e.name, kcal: e.kcal, protein: e.protein, carbs: e.carbs, fat: e.fat }
-          : { food_id: e.food_id, grams: e.grams };
-        const res = await outbox.send({ path: "food-log", body: {
-          profile_id: getProfile(), ...what, meal, date: entryDay(data?.date),
-          client_id: outbox.uuid(), preview: { name: e.name, kcal: Math.round(e.kcal || 0) } } });
-        if (res.queued) queued += 1;
-      }
-    } catch (e) { return toast(e.message, { error: true }); }
+    let queued;
+    try { queued = await logItems(entries, meal); } catch (e) { return toast(e.message, { error: true }); }
     toast(queued ? `${entries.length} Einträge übernommen – werden gesendet, sobald wieder Verbindung da ist`
       : `${MEALS[meal]} vom Vortag übernommen (${entries.length} ${entries.length === 1 ? "Eintrag" : "Einträge"})`);
-    window.dispatchEvent(new CustomEvent("data-changed"));
   }
 }
 
@@ -917,16 +927,9 @@ async function openSavedMeals(meal) {
     if (!use) return;
     const m = list.find((x) => x.id === Number(use.dataset.use));
     closeSheet();
-    let queued = 0;
-    try {
-      for (const it of m.items) {
-        const res = await outbox.send({ path: "food-log", body: { profile_id: getProfile(), food_id: it.food_id,
-          grams: it.grams, meal, date: entryDay(data?.date), client_id: outbox.uuid(), preview: { name: it.name, kcal: Math.round(it.kcal || 0) } } });
-        if (res.queued) queued += 1;
-      }
-    } catch (e) { return toast(e.message, { error: true }); }
+    let queued;
+    try { queued = await logItems(m.items, meal); } catch (e) { return toast(e.message, { error: true }); }
     toast(queued ? `${m.name} übernommen – wird gesendet, sobald wieder Verbindung da ist` : `${m.name} eingetragen`);
-    window.dispatchEvent(new CustomEvent("data-changed"));
   });
 }
 
@@ -1132,7 +1135,7 @@ async function ensureFood(f) {
  *  opts.food: gleich mit diesem Lebensmittel bei der Menge starten. */
 function openAdd(meal, opts = {}) {
   const picking = typeof opts.onPick === "function";
-  const st = { meal, local: [], online: [], recent: [], favorites: [], items: [], query: "", food: null, error: null,
+  const st = { meal, local: [], online: [], recent: [], favorites: [], recentMeals: [], items: [], query: "", food: null, error: null,
     searchingLocal: false, searchingOnline: false, suggestLoading: true, mode: "list", last: null };
   const sheet = openSheet({ title: picking ? "Zutat hinzufügen" : "Hinzufügen", cls: "add-sheet", wide: true,
     body: "", footer: `<div class="add-foot" data-foot></div>` });
@@ -1215,7 +1218,10 @@ function openAdd(meal, opts = {}) {
     if (st.query.length < 2) {
       const favIds = new Set(st.favorites.map((f) => f.id));
       const list = [...st.favorites, ...st.recent.filter((f) => !favIds.has(f.id))];
-      html = `<h3 class="form-section">Vorschläge</h3>${st.suggestLoading ? skeleton(5)
+      const meals = picking ? [] : st.recentMeals;
+      html = `${meals.length ? `<h3 class="form-section">Mahlzeiten von neulich</h3>
+          <div class="list">${meals.map(recentMealRow).join("")}</div>` : ""}
+        <h3 class="form-section">Vorschläge</h3>${st.suggestLoading ? skeleton(5)
         : list.length ? `<div class="list">${rows(list)}</div>` : `<p class="hint pad">Noch keine zuletzt verwendeten Lebensmittel.</p>`}`;
     } else {
       const known = new Set(st.local.map((f) => f.barcode).filter(Boolean));
@@ -1324,6 +1330,35 @@ function openAdd(meal, opts = {}) {
       } catch (e) {
         toast(e.offline ? "Offline lassen sich nur schon verwendete Lebensmittel eintragen." : e.message, { error: true });
       }
+    });
+  }
+
+  /** Eine Mahlzeit von neulich: Zutaten mit den damaligen Mengen, ein Tipp traegt alle ein. */
+  function recentMealRow(m, i) {
+    const when = parseYmd(m.date).toLocaleDateString("de-AT", { weekday: "short", day: "numeric", month: "short" });
+    const done = added.has(`meal:${i}`);
+    return `<div class="row-item food-row meal-again">
+      <div class="row-main"><div class="row-title">${esc(m.items.map((it) => it.name).join(", "))}</div>
+        <div class="row-meta"><span>${esc(m.label)} · ${esc(when)}</span><span>${m.items.length} Lebensmittel · E ${num(m.protein)} g</span></div></div>
+      <span class="row-aside food-kcal"><b>${num(m.kcal)} kcal</b><small>wie damals</small></span>
+      <button type="button" class="icon-btn tonal-icon again-btn${done ? " done" : ""}" data-repeat-meal="${i}"
+        aria-label="${esc(`${m.label} vom ${when} (${m.items.length} Lebensmittel, ${num(m.kcal)} kcal) eintragen`)}">${icon(done ? "check" : "plus")}</button></div>`;
+  }
+
+  async function logMealAgain(btn) {
+    const i = Number(btn.dataset.repeatMeal);
+    const m = st.recentMeals[i];
+    if (!m) return;
+    if (added.has(`meal:${i}`)) return toast("Diese Mahlzeit ist schon eingetragen – zum Ändern im Tagebuch öffnen.");
+    await busy(btn, async () => {
+      try {
+        const queued = await logItems(m.items, st.meal);
+        added.add(`meal:${i}`);
+        btn.innerHTML = icon("check");
+        btn.classList.add("done");
+        toast(queued ? "Eingetragen – wird gesendet, sobald wieder Verbindung da ist"
+          : `${m.items.length} Lebensmittel bei „${MEALS[st.meal]}“ eingetragen`);
+      } catch (e) { toast(e.message, { error: true }); }
     });
   }
 
@@ -1446,6 +1481,8 @@ function openAdd(meal, opts = {}) {
     const t = (q) => ev.target.closest(q);
     const repeat = t("[data-repeat]");
     if (repeat) return logAgain(repeat);
+    const repeatMeal = t("[data-repeat-meal]");
+    if (repeatMeal) return logMealAgain(repeatMeal);
     const p = t("[data-pick]");
     if (p) return pick(st.items[Number(p.dataset.pick)]);
     if (t("[data-back]")) return paintShell();
@@ -1499,9 +1536,11 @@ function openAdd(meal, opts = {}) {
   if (opts.own) openOwn({ name: opts.query });
   else if (opts.food) pick(opts.food);
   // Vorschlaege erst zeigen, wenn Zuletzt UND Favoriten da sind: ein Mal zeichnen, nichts springt nach
-  Promise.allSettled([api("foods/recent"), api("foods/favorites")]).then(([r, f]) => {
+  // Mahlzeiten von neulich sind eine Zugabe: fehlen sie (offline, Fehler), bleibt der Abschnitt einfach weg
+  Promise.allSettled([api("foods/recent"), api("foods/favorites"), picking ? [] : api("meals/recent")]).then(([r, f, m]) => {
     st.recent = r.status === "fulfilled" ? r.value : [];
     st.favorites = f.status === "fulfilled" ? f.value : [];
+    st.recentMeals = m.status === "fulfilled" ? m.value : [];
     st.suggestLoading = false;
     paintList();
   });

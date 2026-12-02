@@ -10,7 +10,7 @@ sichtbar, Einträge werden lokal gesammelt und nachgesendet, sobald wieder Netz 
 |---|---|
 | Heute | Tages-Serie, Check-in (Schlaf, Energie, Stress, Muskelkater) → Readiness, an die Erholung angepasstes Training, Mobility-Routine, Kalorien |
 | Training | Einheit (mit Pausen-Timer, der den nächsten Satz zeigt, Bildschirm bleibt an, Bewertung beim Beenden) · Plan (Splits, Assistent, Plan-Check) · Übungen (Anleitung, Muskel-Grafik, Video-Suche) · Cardio |
-| Ernährung | Kalorien/Makros gegen das Ziel (Trainings- und Ruhetag getrennt; Ziel per Schritt-Assistent im Profil mit offenem Rechenweg, Tempo sanft/standard/zügig bei Abnehmen und Aufbau, im Defizit nie unter 1.200 kcal bzw. 1.500 kcal bei Männern), Rückmeldung zum Tag (was noch fehlt) und zur Woche, Mahlzeiten, Wiedereintragen mit einem Tipp, Suche und Barcode über Open Food Facts, eigene Lebensmittel, Intervallfasten-Timer (12:12, 14:10, 16:8, 18:6, 20:4, OMAD oder eigene Stundenzahl; Fastenart per Assistent „Welche Fastenart passt zu mir?“ wählen; der Coach-Chat und der tägliche Coach sehen keine Fastendaten) mit Fasten-Berater (regelbasierte Empfehlung mit Sperren, optional KI-Erklärung auf Knopfdruck) |
+| Ernährung | Kalorien/Makros gegen das Ziel (Trainings- und Ruhetag getrennt; Ziel per Schritt-Assistent im Profil mit offenem Rechenweg, Tempo sanft/standard/zügig bei Abnehmen und Aufbau, im Defizit nie unter 1.200 kcal bzw. 1.500 kcal bei Männern), Rückmeldung zum Tag (was noch fehlt, nach der Einheit ein Eiweiß-Hinweis) und zur Woche (Eiweiß-Schnitt, Vergleich mit der Woche davor), Mahlzeiten, Wiedereintragen mit einem Tipp (Lebensmittel und ganze Mahlzeiten von neulich, mit den gemerkten Mengen), Suche und Barcode über Open Food Facts, eigene Lebensmittel, Intervallfasten-Timer (12:12, 14:10, 16:8, 18:6, 20:4, OMAD oder eigene Stundenzahl; Fastenart per Assistent „Welche Fastenart passt zu mir?“ wählen; der Coach-Chat und der tägliche Coach sehen keine Fastendaten) mit Fasten-Berater (regelbasierte Empfehlung mit Sperren, optional KI-Erklärung auf Knopfdruck) |
 | Fortschritt | Übersicht (Bestleistungen, Volumen) · Körper (Gewicht, Körperfett, Maße, ViCoach) · Erfolge (Serien, Abzeichen) · Verlauf |
 | Profil | Daten, Ernährungsziel, Plan-Assistent |
 
@@ -63,6 +63,8 @@ Aufbau wie bei Kalorienrechnern (z. B. ESN), der Rechenweg steht im Profil unter
 - **Trainings- und Ruhetag:** An geplanten oder gemachten Trainingstagen kommt der volle Mehrverbrauch der Einheit
   dazu, an Ruhetagen nicht; im Wochenmittel bleibt es beim selben Wert. Ohne Trainingsplan gilt das Wochenmittel.
 - **Wochenbilanz:** Schnitt nur aus abgeschlossenen Tagen mit Einträgen (ein leerer Tag ist nicht 0 kcal).
+  Der Vergleich mit den sieben Tagen davor braucht dort ebenfalls mindestens drei Tage mit Einträgen;
+  Unterschiede innerhalb von ±10 % des Kalorienziels gelten als „etwa gleich“.
 - **Ziel:** Abnehmen ≈ 0,5 % Körpergewicht pro Woche (−300 bis −500 kcal), Aufbau +10 % (+200 bis +500 kcal),
   Kraft +150, Fitness ±0. Nie unter dem Grundumsatz.
 - **Eiweiß:** 1,6 bis 2,2 g pro kg Körpergewicht je nach Ziel, mit Körperfett auf die fettfreie Masse bezogen,

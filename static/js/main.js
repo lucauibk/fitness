@@ -368,7 +368,7 @@ function warmOfflineCache() {
   // Alles, was die Ansichten ohne Netz brauchen (URL muss exakt wie in api() gebaut sein)
   const paths = [`profiles?${q}`, `exercises?${q}`, `muscles?${q}`, `today?${q}`, `splits?${q}`,
     `progress?${q}`, `workouts?limit=20&${q}`, `workouts?limit=60&${q}`, `bodyweight?${q}`,
-    `profiles/${profile}?${q}`, `achievements?${q}`, `measurements?${q}`, `foods/recent?${q}`,
+    `profiles/${profile}?${q}`, `achievements?${q}`, `measurements?${q}`, `foods/recent?${q}`, `meals/recent?${q}`,
     `nutrition/day?date=${today}&${q}`, `nutrition/goals?${q}`, `cardio/activities?${q}`, `cardio?limit=30&${q}`,
     `cardio?limit=60&${q}`, `mobility?${q}`, `checkin?${q}`];
   paths.forEach((p, i) => setTimeout(() => fetch(`/api/${p}`).catch(() => {}), 300 * i));

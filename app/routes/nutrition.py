@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from .. import claude_cli, db, fasting, fasting_advice, food_ai, food_catalog, nutrition, portions, recipes
 from ..common import FIELD_NAMES, _found, current_profile, insert_once, owned
+from ..stats import today
 from .daily import _day
 
 router = APIRouter(prefix="/api")
@@ -53,7 +54,9 @@ def get_day(profile_id: int = Depends(current_profile), date: Optional[str] = No
     day = _day(date)
     out = nutrition.day(profile_id, day)
     out["goals"] = nutrition.goals(profile, day)
-    out["feedback"] = nutrition.day_feedback(out["goals"], out["totals"], out["burned_kcal"])
+    # "Einheit erledigt" nur fuer heute: an einem vergangenen Tag hilft "jetzt essen" nicht mehr
+    trained = day == today().isoformat() and nutrition.trained_on(profile_id, day)
+    out["feedback"] = nutrition.day_feedback(out["goals"], out["totals"], out["burned_kcal"], trained)
     out["water_goal"] = nutrition.water_goals(profile)["goal"]
     return out
 
@@ -610,6 +613,13 @@ def list_meals(profile_id: int = Depends(current_profile)):
     # Alle Zutaten aller Mahlzeiten auf einmal statt einer Abfrage je Zutat
     foods = db.rows_by_ids("foods", [it["food_id"] for r in rows for it in json.loads(r["items"])])
     return [m for m in (_saved_out(r, foods) for r in rows) if m["items"]]
+
+
+@router.get("/meals/recent")
+def recent_meals(profile_id: int = Depends(current_profile)):
+    """Zuletzt gegessene Mahlzeiten vor heute – ohne Datums-Parameter, damit die Antwort wie
+    /foods/recent vorab fuer offline geladen werden kann (static/js/main.js)."""
+    return nutrition.recent_meals(profile_id, today().isoformat())
 
 
 @router.post("/meals")
