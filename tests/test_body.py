@@ -257,3 +257,65 @@ def test_koerper_verlauf_messung_gewinnt_am_selben_tag(profile_id):
     mid = hist["entries"][0]["id"]
     body.delete(profile_id, mid)
     assert [p["date"] for p in body.history(profile_id)["series"]["weight_kg"]] == ["2026-11-08"]
+
+
+# ------------------------------------------------- Entwicklung: 4 und 12 Wochen
+def test_entwicklung_ueber_4_und_12_wochen_als_geglaetteter_trend():
+    # 13 Wochen, je -0,25 kg: ueber 4 Wochen -1,0, ueber 12 Wochen -3,0 (exakt linear)
+    series = {"weight_kg": _serie([86.0 - 0.25 * i for i in range(13)])}
+    m = body.trend(series, "abnehmen", HEUTE)["metrics"]["weight_kg"]
+    assert [(p["window_weeks"], p["weeks"], p["delta"]) for p in m["periods"]] == [(4, 4, -1.0), (12, 12, -3.0)]
+    assert [p["fit"] for p in m["periods"]] == ["passt", "passt"]
+    assert m["periods"][-1]["delta"] == m["change"]["delta"]          # 12 Wochen = bisheriges Fenster
+    assert m["since_last_noise"] is True                                # -0,25 kg seit letzter Messung: Rauschen
+
+
+def test_entwicklung_ein_ausreisser_dreht_den_trend_nicht():
+    # Gewicht sinkt gleichmaessig, die letzte Messung ist ein Ausreisser nach oben
+    series = {"weight_kg": _serie([86.0, 85.5, 85.0, 84.5, 86.0])}
+    m = body.trend(series, "abnehmen", HEUTE)["metrics"]["weight_kg"]
+    assert m["since_last"]["delta"] == 1.5 and m["since_last_noise"] is False
+    p = m["periods"][0]
+    # der Trend zeigt weiter nach unten; so knapp wird er nur nicht bewertet, aber nie "gegenlaeufig"
+    assert p["delta"] < 0 and p["within_noise"] is True and p["fit"] is None
+
+
+def test_entwicklung_bia_unter_der_messgenauigkeit_wird_nicht_bewertet():
+    series = {"muscle_mass_kg": _serie([35.0, 35.4, 34.7, 35.2, 34.6]),
+              "body_fat_pct": _serie([22.0, 21.0, 20.5, 19.5, 19.0])}
+    m = body.trend(series, "abnehmen", HEUTE)["metrics"]
+    muscle = m["muscle_mass_kg"]["periods"][0]
+    assert muscle["within_noise"] is True and muscle["fit"] is None
+    fat = m["body_fat_pct"]["periods"][0]
+    assert fat["within_noise"] is False and fat["fit"] == "passt"
+
+
+def test_entwicklung_gegenlaeufig_und_ohne_kriterium():
+    falling = {"weight_kg": _serie([80.0, 79.4, 78.8, 78.2, 77.6]), "waist_cm": _serie([90.0, 89.0, 88.0, 87.0, 86.0])}
+    m = body.trend(falling, "aufbau", HEUTE)["metrics"]
+    assert m["weight_kg"]["periods"][0]["fit"] == "gegenlaeufig"
+    assert m["waist_cm"]["periods"][0]["fit"] is None                   # Taille ist beim Aufbau kein Kriterium
+    assert body.trend(falling, "fitness", HEUTE)["metrics"]["weight_kg"]["periods"][0]["fit"] is None
+    assert body.trend(falling, None, HEUTE)["metrics"]["waist_cm"]["periods"][0]["fit"] == "passt"   # wie Halten
+
+
+def test_entwicklung_kurzer_verlauf_zeigt_den_zeitraum_nur_einmal_und_wenig_ist_leer():
+    m = body.trend({"weight_kg": _serie([86.0, 85.5, 85.0, 84.5, 84.0])}, "abnehmen", HEUTE)["metrics"]["weight_kg"]
+    assert [p["window_weeks"] for p in m["periods"]] == [4]            # 12 Wochen waere dieselbe Zahl
+    zwei = body.trend({"weight_kg": _serie([86.0, 85.0])}, "abnehmen", HEUTE)["metrics"]["weight_kg"]
+    assert zwei["periods"] == [] and zwei["since_last_noise"] is False
+    eine = body.trend({"weight_kg": _serie([86.0])}, "abnehmen", HEUTE)["metrics"]["weight_kg"]
+    assert eine["since_last"] is None and eine["since_last_noise"] is None and eine["periods"] == []
+
+
+def test_entwicklung_aendert_nicht_was_coach_und_ki_tipps_bekommen(profile_id):
+    from app import body_advice, db
+    db.update_row("profiles", profile_id, {"goal": "abnehmen"})
+    for i, kg in enumerate([86.0, 85.6, 85.3, 85.0, 84.7]):
+        body.save(profile_id, {"date": (date.today() - timedelta(days=7 * (4 - i))).isoformat(), "weight_kg": kg})
+    s = body.summary(profile_id, "abnehmen")
+    assert set(s) == {"urteil", "status", "ziel", "kg_pro_woche", "veraenderung"}
+    assert set(s["veraenderung"]["gewicht_kg"]) == {"aenderung", "wochen", "ungenau_bia"}
+    hist = body.history(profile_id)
+    text = body_advice.prompt({"goal": "abnehmen"}, body.trend(hist["series"], "abnehmen"), hist["latest"], body.LABELS)
+    assert "period" not in text and "noise" not in text and "passt" not in text.split("Zahlen:")[1]

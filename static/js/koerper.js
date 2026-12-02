@@ -2,7 +2,7 @@
  *  Screenshot der Studio-Körperanalyse (ViCoach), den die KI ausliest. Der QR-Code am
  *  mescan-Gerät verknüpft die Messung (keine doppelten Importe, siehe vicoach.js). */
 import { $, api, armDelete, closeSheet, deleteLater, esc, formData, formError, getProfile,
-  icon, isPendingDelete, openSheet, skeletonCards, submitOnce, toast, parseYmd, prefs } from "./util.js";
+  icon, isPendingDelete, openSheet, patch, skeletonCards, submitOnce, toast, parseYmd, prefs } from "./util.js";
 import * as outbox from "./outbox.js";
 import { sparkline } from "./fortschritt.js";
 import { scanQr } from "./scanner.js";
@@ -82,6 +82,51 @@ async function fetchTips() {
   }
 }
 
+// Entwicklung: Veraenderung seit der letzten Messung und ueber 4 bzw. 12 Wochen. Die Zeitraeume
+// stammen aus einer Ausgleichsgeraden durch alle Messungen (Server: body._period), nicht aus zwei
+// Einzelwerten; was kleiner als die Messungenauigkeit ist, wird nicht bewertet.
+const DEVELOPMENT = ["weight_kg", "body_fat_pct", "muscle_mass_kg", ...GIRTHS];
+const FIT = { passt: ["good", "check", "passt zum Ziel"], gegenlaeufig: ["warn", "warn", "gegenläufig zum Ziel"] };
+
+function change(delta, key, { noise, fit } = {}) {
+  if (noise) return `<span class="dev muted">${Math.abs(delta) < 0.1 ? "unverändert" : `${signed(delta, key)} (Messschwankung)`}</span>`;
+  const [cls, ic, label] = FIT[fit] || ["", "", ""];
+  return `<span class="dev${cls ? ` ${cls}` : ""}">${signed(delta, key)}${ic ? ` ${icon(ic)}<span class="sr-only">${label}</span>` : ""}</span>`;
+}
+
+function developmentRow(key) {
+  const latest = data.latest[key];
+  // Ohne Trend-Kennzahlen (z. B. Hals: kein Trendwert) bleibt die Zeile mit dem letzten Wert
+  const m = data.trend?.metrics?.[key] || {};
+  if (!latest) return "";
+  const parts = [];
+  if (m.since_last) {
+    const ago = m.since_last.days === 1 ? "gestern" : `vor ${m.since_last.days} Tagen`;
+    parts.push(`<span>Seit der Messung ${ago} ${change(m.since_last.delta, key, { noise: m.since_last_noise })}</span>`);
+  }
+  for (const p of m.periods || []) {
+    parts.push(`<span>${p.weeks} Wochen ${change(p.delta, key, { noise: p.within_noise, fit: p.fit })}</span>`);
+  }
+  if (!parts.length) parts.push(`<span>${m.since_last === null ? "Erste Messung" : "Gemessen"} am ${dm(latest.date)}</span>`);
+  return `<div class="row-item"><div class="row-main">
+      <div class="row-title">${esc(data.labels[key])}${m.noisy ? ` <span class="pill">BIA</span>` : ""}${m.stale ? ` <span class="pill">länger nicht gemessen</span>` : ""}</div>
+      <div class="row-meta dev-meta">${parts.join("")}</div></div>
+    <span class="row-aside"><b>${fmt(latest.value, key)}</b></span></div>`;
+}
+
+function developmentCard() {
+  const rows = DEVELOPMENT.map(developmentRow).filter(Boolean);
+  if (!rows.length) return "";
+  const goal = data.trend?.verdict?.goal;
+  const periods = DEVELOPMENT.flatMap((k) => data.trend?.metrics?.[k]?.periods || []);
+  const legend = periods.some((p) => p.fit)
+    ? ` ${icon("check")} bzw. ${icon("warn")}: Die Richtung passt zum Ziel${goal ? ` ${esc(goal)}` : ""} bzw. läuft ihm entgegen.` : "";
+  return `<h3 class="section-title">Entwicklung</h3>
+    <div class="list body-dev">${rows.join("")}</div>
+    <p class="hint pad">${periods.length ? `Die Wochen-Werte sind ein geglätteter Trend über alle Messungen im Zeitraum, nicht der Abstand zweier Einzelmessungen.${legend} `
+      : "Ab drei Messungen über mindestens drei Wochen gibt es hier einen Trend über 4 und 12 Wochen. "}Einzelne Messungen schwanken: Körperfett und Muskelmasse aus BIA-Waagen um etwa ±2 Prozentpunkte bzw. ±1 kg, Umfänge um etwa ±1 cm, das Gewicht mit Wasser und Mahlzeiten.</p>`;
+}
+
 function tile(key) {
   const latest = data.latest[key];
   if (!latest) return "";
@@ -118,8 +163,7 @@ function weightHero() {
 function render() {
   const pend = outbox.pending("measurements");
   const hasAny = Object.keys(data.latest).length;
-  const girths = GIRTHS.filter((k) => data.latest[k]);
-  root.innerHTML = `<div class="page-actions">
+  patch(root, `<div class="page-actions">
       <button type="button" class="btn primary" data-new>${icon("plus")} Messung eintragen</button>
       <button type="button" class="link-btn" data-qr>${icon("camera")} Studio-QR scannen</button>
       ${data.ai_available ? `<button type="button" class="link-btn" data-scan>${icon("camera")} Aus ViCoach-Screenshot einlesen</button>` : ""}
@@ -134,10 +178,7 @@ function render() {
       ${assessmentCard()}` : `<div class="card quiet"><p>
       Noch keine Messung. Trag Gewicht und Umfänge ein – oder lies das Ergebnis deiner
       Körperanalyse im Studio per Screenshot ein.</p></div>`}
-    ${girths.length ? `<h3 class="section-title">Umfänge</h3><div class="list">${girths.map((k) => `
-      <div class="row-item"><div class="row-main"><div class="row-title">${esc(data.labels[k])}</div>
-        <div class="row-meta"><span>${dm(data.latest[k].date)}${sinceLast(k)}</span></div></div>
-        <span class="row-aside"><b>${fmt(data.latest[k].value, k)}</b></span></div>`).join("")}</div>` : ""}
+    ${hasAny ? developmentCard() : ""}
     ${data.entries.filter((e) => !isPendingDelete(`measurements/${e.id}`)).length ? `<details class="group-details"><summary class="section-title">Alle Messungen
         <span class="count-muted">${data.entries.filter((e) => !isPendingDelete(`measurements/${e.id}`)).length}</span>${icon("down", "chev")}</summary>
       <div class="list">${data.entries.filter((e) => !isPendingDelete(`measurements/${e.id}`)).map((e) => `<div class="row-item" role="button" tabindex="0" data-entry="${e.id}">
@@ -146,7 +187,7 @@ function render() {
             .map((k) => `<span>${esc(data.labels[k])} ${fmt(e[k], k)}</span>`).join("")}</div></div>
         ${icon("right", "chev")}</div>`).join("")}</div></details>` : ""}
     <p class="hint pad">Körperfett aus Umfängen ist eine grobe Schätzung (US-Navy-Formel, braucht
-      Größe und Geschlecht im Profil). Genauer ist eine Messung im Studio.</p>`;
+      Größe und Geschlecht im Profil). Genauer ist eine Messung im Studio.</p>`);
 }
 
 export async function load() {
