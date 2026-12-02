@@ -397,3 +397,54 @@ def test_recommendation_endpunkt_ohne_ki(profile_id, monkeypatch):
     assert set(out) >= {"allowed", "kind", "reasons", "warnings", "blocked", "missing", "quota",
                         "current_kind", "protocols", "disclaimer"}
     assert out["quota"] == {"hits": 0, "total": 0} and "birth_year" in out["missing"]
+
+
+# ------------------------------------------------- Einstieg nach Alltag (Quiz)
+@pytest.mark.parametrize("last, first, experience, kind", [
+    (21, 8, "nie", "12:12"),          # 11 h Pause: +2 h = 13 -> 12:12
+    (19, 8, "nie", "14:10"),          # 13 h Pause: +2 h = 15 -> 14:10
+    (19, 8, "probiert", "14:10"),
+    (19, 6, "regelmaessig", "12:12"), # 11 h Pause: auch Erfahrene steigern nur um zwei Stunden
+    (18, 11, "nie", "16:8"),          # 17 h Pause: macht er ohnehin, auch ohne Erfahrung
+    (23, 12, "nie", "14:10"),         # 13 h Pause trotz spätem Essen
+])
+def test_einstieg_haengt_vom_alltag_ab(last, first, experience, kind):
+    p = _profile(fasting_last_meal=last, fasting_first_meal=first, fasting_experience=experience)
+    assert rec(p)["kind"] == kind
+
+
+def test_nicht_jeder_bekommt_dasselbe():
+    kinds = {rec(_profile(fasting_last_meal=l, fasting_first_meal=f, fasting_experience=e))["kind"]
+             for l, f, e in [(21, 8, "nie"), (19, 8, "nie"), (18, 11, "nie")]}
+    assert kinds == {"12:12", "14:10", "16:8"}
+
+
+def test_ohne_zeiten_entscheidet_die_erfahrung():
+    assert rec(_profile(fasting_experience="nie"))["kind"] == "12:12"
+    assert rec(_profile(fasting_experience="probiert"))["kind"] == "14:10"
+    assert rec(_profile(fasting_experience="regelmaessig"))["kind"] == "16:8"
+    assert rec(_profile())["kind"] == "14:10"      # alte Profile ohne Quiz-Angaben
+
+
+def test_begruendung_nennt_die_eigene_pause():
+    r = rec(_profile(fasting_last_meal=19, fasting_first_meal=8, fasting_experience="nie"))
+    assert any("13 Stunden" in text for text in r["reasons"])
+
+
+def test_schlechter_schlaf_geht_eine_stufe_zurueck():
+    checkins = [{"date": (NOW - timedelta(days=i)).date().isoformat(), "sleep": 1, "stress": 3} for i in range(4)]
+    p = _profile(fasting_last_meal=19, fasting_first_meal=8, fasting_experience="probiert")
+    assert rec(p)["kind"] == "14:10"
+    assert rec(p, checkins=checkins)["kind"] == "12:12"
+
+
+def test_fehlende_angaben_deckeln_auf_14_10():
+    p = _profile(birth_year=None, fasting_last_meal=18, fasting_first_meal=11, fasting_experience="regelmaessig")
+    assert rec(p)["kind"] == "14:10"
+
+
+def test_profil_speichert_quizangaben(profile_id):
+    body = main.ProfileIn(fasting_last_meal=19, fasting_first_meal=8, fasting_experience="probiert")
+    main.api_update_profile(profile_id, body)
+    row = db.get_row("profiles", profile_id)
+    assert (row["fasting_last_meal"], row["fasting_first_meal"], row["fasting_experience"]) == (19, 8, "probiert")

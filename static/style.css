@@ -47,7 +47,10 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
+/* manipulation: no double-tap zoom on fast repeated taps (steppers, +250 ml); pinch zoom stays */
 html { -webkit-text-size-adjust: 100%; }
+/* Kein Zoom per Doppeltipp, Pinch-Zoom bleibt. Einzelne Elemente duerfen das ueberschreiben. */
+* { touch-action: manipulation; }
 body {
   margin: 0;
   font: var(--fs)/1.45 var(--font);

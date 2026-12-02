@@ -471,7 +471,32 @@ def _get(url, timeout=TIMEOUT):
         raise FoodError(f"Lebensmittel-Datenbank antwortet nicht (HTTP {e.code}).") from e
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
         log.warning("Open Food Facts nicht erreichbar: %s", e)
-        raise FoodError("Lebensmittel-Datenbank nicht erreichbar – der Pi hat vermutlich kein Internet.") from e
+        raise FoodError(_unreachable_message("Lebensmittel-Datenbank")) from e
+
+
+INTERNET_PROBE = "https://search.openfoodfacts.org/"  # anderer OFF-Server, eigene IP
+
+
+def _internet_ok(timeout=3):
+    """Kurzer Gegencheck, ob der Pi ueberhaupt ins Internet kommt.
+
+    Faellt world.openfoodfacts.org aus (z. B. 2026-11-17: Timeout von ueberall),
+    soll die App nicht "kein Internet" behaupten, wenn nur OFF gestoert ist.
+    """
+    req = urllib.request.Request(INTERNET_PROBE, method="HEAD", headers={"User-Agent": UA})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout):
+            return True
+    except urllib.error.HTTPError:
+        return True   # Server hat geantwortet -> Verbindung steht
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return False
+
+
+def _unreachable_message(what):
+    if _internet_ok():
+        return f"{what} hat gerade eine Störung (Open Food Facts antwortet nicht) – später noch einmal versuchen."
+    return f"{what} nicht erreichbar – der Pi hat gerade kein Internet."
 
 
 def _num(v):
