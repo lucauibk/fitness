@@ -36,6 +36,13 @@ export function rememberRest(saved, ex, delta) {
   return { saved: out, seconds };
 }
 
+/** Was die Pause von ihrer Übung braucht, um ±15 s zu merken – wird mit der Pause gespeichert,
+ *  damit sie auch nach Entfernen oder Tauschen von Übungen im Entwurf die richtige Übung meint. */
+export function restSubject(ex) {
+  if (ex?.exercise_id == null) return null;
+  return { exercise_id: ex.exercise_id, name: ex.name ?? null, kind: ex.kind ?? null, rest: ex.rest ?? null };
+}
+
 /** 135 → "2:15" */
 export const formatRest = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 

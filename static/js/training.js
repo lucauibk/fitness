@@ -8,7 +8,7 @@ import * as outbox from "./outbox.js";
 import { openCoach } from "./coach.js";
 import { openExercise } from "./uebungen.js";
 import { nextLabel, nextSet, nextTraining } from "./naechster.js";
-import { rememberRest, restFor, restNote } from "./pause.js";
+import { rememberRest, restFor, restNote, restSubject } from "./pause.js";
 
 let root;
 let today = null;     // /api/today fuer den Startbildschirm
@@ -784,7 +784,6 @@ let restTick = null;
 // Gemerkte Pausenlänge je Übung (pause.js) – je Profil, nur auf diesem Gerät
 const restLenKey = () => `restlen.${getProfile()}`;
 const savedRests = () => prefs.get(restLenKey(), {}) || {};
-const restExercise = (r) => (Number.isInteger(r?.from) ? getDraft()?.exercises?.[r.from] : null);
 let restToast = null;   // nur eine Rückmeldung, auch wenn man mehrmals tippt
 
 function restBar() {
@@ -809,7 +808,9 @@ function restBar() {
       r.until += delta * 1000;
       prefs.set("rest", r);
       // Die Änderung gilt auch für die nächsten Pausen dieser Übung
-      const ex = restExercise(r);
+      // Die Übung steht in der Pause selbst – ein Index in den Entwurf zeigt nach Entfernen oder
+      // Tauschen einer Übung auf eine andere, und die Länge würde bei der falschen gemerkt.
+      const ex = r.ex;
       if (ex) {
         const { saved, seconds } = rememberRest(savedRests(), ex, delta);
         prefs.set(restLenKey(), saved);
@@ -892,12 +893,12 @@ function showNext(bar, from) {
   if (!bar.hidden) document.body.style.setProperty("--rest-h", `${bar.offsetHeight}px`);
 }
 
-function startRest(seconds, from = null) {
+function startRest(seconds, from = null, ex = null) {
   unlockAudio();   // muss synchron in der Nutzer-Geste passieren, die die Pause ausloest
   if (typeof Notification !== "undefined" && Notification.permission === "default") {
     Notification.requestPermission().catch(() => {});
   }
-  prefs.set("rest", { until: Date.now() + seconds * 1000, from });
+  prefs.set("rest", { until: Date.now() + seconds * 1000, from, ex: restSubject(ex) });
   clearInterval(restTick);
   restTick = setInterval(tick, 500);
   tick();
@@ -991,7 +992,7 @@ export async function mount(el) {
       const d = getDraft();
       const allDone = d && doneCount(d) === totalCount(d);
       if (res?.s.done && !allDone) {
-        startRest(restFor(res.ex, savedRests()), i);
+        startRest(restFor(res.ex, savedRests()), i, res.ex);
       } else if (allDone) {
         stopRest();   // die Pause vom vorletzten Satz lief sonst weiter
       }

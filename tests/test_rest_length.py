@@ -75,3 +75,14 @@ def test_ohne_uebung_wird_nichts_gemerkt(call):
     assert call("rememberRest", {"7": 165}, None, 15) == {"saved": {"7": 165}, "seconds": None}
     assert call("rememberRest", {}, {"kind": "compound"}, 15) == {"saved": {}, "seconds": None}
     assert call("restNote", None, 90) == ""
+
+
+def test_pause_merkt_sich_ihre_uebung_statt_eines_index(call):
+    """Die Pause traegt ihre Uebung mit (nicht nur den Index im Entwurf): wird in der Pause eine
+    Uebung entfernt oder getauscht, landet ±15 s trotzdem bei der Uebung, deren Satz abgehakt wurde."""
+    draft_ex = {**BENCH, "name": "Bankdrücken", "sets": [{"done": True}], "unit": "kg"}
+    subject = call("restSubject", draft_ex)
+    assert subject == {"exercise_id": 7, "name": "Bankdrücken", "kind": "compound", "rest": 150}
+    assert call("rememberRest", {}, subject, 15) == {"saved": {"7": 165}, "seconds": 165}
+    assert call("restSubject", {"kind": "compound"}) is None
+    assert call("restSubject", None) is None
