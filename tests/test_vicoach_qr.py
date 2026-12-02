@@ -87,3 +87,13 @@ console.log(JSON.stringify(out));
     assert out["ok"] == out["upper"] == out["space"] == MID
     assert all(out[k] is None for k in ("http", "fremd", "pfad", "kurz", "ean", "leer"))
     assert out["cid"] == f"vicoach:{MID}"
+
+
+def test_scanner_offline_vorgeladen():
+    """Den Studio-QR scannt man im Studio oft ohne Netz; iPhone/Safari braucht dafuer ZXing.
+    Der Service Worker muss ihn darum vorladen, nicht erst bei Bedarf holen."""
+    from app.main import service_worker
+    body = service_worker().body.decode()
+    assets = json.loads(body.split("const ASSETS = ", 1)[1].split(";\n", 1)[0])
+    assert "/vendor/zxing.min.js" in assets
+    assert "/js/scanner.js" in assets and "/js/vicoach.js" in assets
