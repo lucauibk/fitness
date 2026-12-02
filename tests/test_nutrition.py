@@ -433,6 +433,114 @@ def test_routen_liefern_feedback_und_woche(profile_id):
     assert woche["to"] == date.today().isoformat() and len(woche["days"]) == 7
 
 
+def test_tagesfeedback_nach_erledigter_einheit_zielt_auf_die_naechste_mahlzeit():
+    info = {"goals": {"kcal": 2500, "protein": 150}, "day_type": "training"}
+    text = nutrition.day_feedback(info, {"kcal": 1500, "protein": 60}, 0, trained=True)[1]["text"]
+    assert text == "Noch 90 g Eiweiß – nach der Einheit jetzt eine eiweißreiche Mahlzeit (20–40 g)."
+    # erreicht ist erreicht, auch nach dem Training
+    assert nutrition.day_feedback(info, {"kcal": 2400, "protein": 148}, 0, trained=True)[1]["text"] == "Eiweißziel erreicht."
+    # an einem Ruhetag (eigene Ziele: kein Tagestyp) gibt es keinen Trainingszusatz
+    assert nutrition.day_feedback({**info, "day_type": None}, {"kcal": 1500, "protein": 60}, 0, trained=True)[1]["text"] == "Noch 90 g Eiweiß."
+
+
+def test_route_tag_kennt_die_heute_erledigte_einheit_aber_nicht_fuer_vergangene_tage(profile_id):
+    from app.routes import nutrition as routes
+    from app.stats import today as local_today
+    heute = local_today()
+    _profil(profile_id, train_weekdays=None, nutrition_auto=1)
+    db.insert_row("workouts", {"profile_id": profile_id, "started_at": f"{heute.isoformat()}T10:00:00+00:00",
+                               "finished_at": f"{heute.isoformat()}T11:00:00+00:00"})
+    _logge(profile_id, heute, 500, 20)
+    texte = [f["text"] for f in routes.get_day(profile_id, heute.isoformat())["feedback"]]
+    assert any("nach der Einheit jetzt" in t for t in texte)
+    gestern = heute - timedelta(days=1)
+    db.insert_row("workouts", {"profile_id": profile_id, "started_at": f"{gestern.isoformat()}T10:00:00+00:00",
+                               "finished_at": f"{gestern.isoformat()}T11:00:00+00:00"})
+    _logge(profile_id, gestern, 500, 20)
+    texte = [f["text"] for f in routes.get_day(profile_id, gestern.isoformat())["feedback"]]
+    assert any("am besten nach dem Training" in t for t in texte)
+    assert not any("jetzt" in t for t in texte)
+
+
+def test_wochenbilanz_nennt_eiweiss_und_vergleicht_mit_der_woche_davor(profile_id, monkeypatch):
+    heute = date(2026, 11, 20)
+    monkeypatch.setattr(nutrition, "local_today", lambda: heute)
+    profil = _profil(profile_id, train_weekdays=None, nutrition_auto=0, kcal_goal=2000,
+                     protein_goal=100, carbs_goal=200, fat_goal=60)
+    for vor in (1, 2, 3):                                   # diese Woche
+        _logge(profile_id, heute - timedelta(days=vor), 2000, 110)
+    for vor in (8, 9, 10, 11):                              # die sieben Tage davor
+        _logge(profile_id, heute - timedelta(days=vor), 2500, 80)
+    w = nutrition.week(profil, heute.isoformat())
+    assert w["goal_protein"] == 100
+    assert "Eiweiß im Schnitt 110 g bei 100 g Ziel." in w["text"]
+    assert w["previous"] == {"avg_kcal": 2500, "avg_protein": 80, "counted": 4}
+    assert w["text"][-1] == "Gegenüber den 7 Tagen davor: −500 kcal und +30 g Eiweiß im Schnitt."
+
+
+def test_wochenvergleich_im_korridor_ist_etwa_gleich_und_braucht_genug_tage(profile_id, monkeypatch):
+    heute = date(2026, 11, 20)
+    monkeypatch.setattr(nutrition, "local_today", lambda: heute)
+    profil = _profil(profile_id, train_weekdays=None, nutrition_auto=0, kcal_goal=2000, protein_goal=100)
+    for vor in (1, 2, 3):
+        _logge(profile_id, heute - timedelta(days=vor), 2000, 100)
+    for vor in (8, 9):                                      # nur zwei Tage davor: kein Vergleich
+        _logge(profile_id, heute - timedelta(days=vor), 2500, 80)
+    w = nutrition.week(profil, heute.isoformat())
+    assert w["previous"] is None and not any("davor" in t for t in w["text"])
+    _logge(profile_id, heute - timedelta(days=12), 1400, 100)   # dritter Tag: Ø 2133 kcal, im Korridor
+    w = nutrition.week(profil, heute.isoformat())
+    assert w["text"][-1] == "Kalorien etwa wie in den 7 Tagen davor (Ø 2133 kcal), Eiweiß +13 g."
+
+
+def _essen(profile_id, tag, meal, food, grams):
+    return db.insert_row("food_log", {"profile_id": profile_id, "date": tag.isoformat(), "meal": meal,
+                                      "food_id": food["id"], "name": food["name"], "grams": grams,
+                                      **nutrition.portion(food, grams)})
+
+
+def test_mahlzeiten_von_neulich(profile_id):
+    from app.routes import nutrition as routes
+    hafer = db.insert_row("foods", {"name": "Haferflocken", "kcal": 370, "protein": 13, "carbs": 59,
+                                    "fat": 7, "source": "eigen"})
+    milch = db.insert_row("foods", {"name": "Milch", "kcal": 64, "protein": 3.4, "carbs": 4.8,
+                                    "fat": 3.5, "source": "eigen"})
+    apfel = db.insert_row("foods", {"name": "Apfel-Test", "kcal": 52, "protein": 0.3, "carbs": 14,
+                                    "fat": 0.2, "source": "eigen"})
+    heute = date(2026, 11, 20)
+    for vor in (1, 2):                                      # zweimal dasselbe Fruehstueck
+        _essen(profile_id, heute - timedelta(days=vor), "fruehstueck", hafer, 60)
+        _essen(profile_id, heute - timedelta(days=vor), "fruehstueck", milch, 200)
+    _essen(profile_id, heute - timedelta(days=3), "fruehstueck", hafer, 80)   # andere Menge: eigene Mahlzeit
+    _essen(profile_id, heute - timedelta(days=3), "fruehstueck", milch, 200)
+    _essen(profile_id, heute - timedelta(days=1), "snack", apfel, 150)        # nur ein Lebensmittel
+    _logge(profile_id, heute - timedelta(days=1), 800, 30, meal="abend")       # Schnelleintraege zaehlen nicht
+    _logge(profile_id, heute - timedelta(days=1), 300, 10, meal="abend")
+    _essen(profile_id, heute, "mittag", hafer, 50)                            # heute: steht schon auf der Seite
+    _essen(profile_id, heute, "mittag", apfel, 100)
+    _essen(profile_id, heute - timedelta(days=40), "abend", hafer, 50)        # zu alt
+    _essen(profile_id, heute - timedelta(days=40), "abend", apfel, 100)
+
+    meals = nutrition.recent_meals(profile_id, heute.isoformat())
+    assert [(m["date"], m["meal"]) for m in meals] == [("2026-11-19", "fruehstueck"), ("2026-11-17", "fruehstueck")]
+    first = meals[0]
+    assert first["label"] == "Frühstück" and [(i["name"], i["grams"]) for i in first["items"]] == [
+        ("Haferflocken", 60), ("Milch", 200)]
+    assert first["kcal"] == round(370 * 0.6 + 64 * 2) and first["protein"] == round(13 * 0.6 + 3.4 * 2)
+    assert nutrition.recent_meals(profile_id, heute.isoformat(), limit=1) == meals[:1]
+    other = db.insert_row("profiles", {"name": f"Anderes-{os.urandom(3).hex()}"})["id"]
+    assert nutrition.recent_meals(other, heute.isoformat()) == []
+
+    # geloeschtes Lebensmittel: der Verweis faellt weg, die Mahlzeit hat dann nur noch eines -> raus
+    routes.delete_food(milch["id"])
+    assert nutrition.recent_meals(profile_id, heute.isoformat()) == []
+
+
+def test_route_mahlzeiten_von_neulich_liefert_eine_liste(profile_id):
+    from app.routes import nutrition as routes
+    assert routes.recent_meals(profile_id) == []
+
+
 # ------------------------------------------------- Untergrenze, Tempo, Vorschau
 def _klein(profile_id, sex, **extra):
     """Kleine, leichte Person mit niedrigem Verbrauch: Grundumsatz weit unter den Untergrenzen."""

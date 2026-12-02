@@ -338,9 +338,14 @@ MIN_WEEK_LOGGED = 3           # ab so vielen Tagen mit Eintraegen gibt es eine B
 LOW_AVG, HIGH_AVG = 0.85, 1.15
 
 
-def day_feedback(info, totals, burned=0):
+POST_WORKOUT_PROTEIN = "20–40 g"   # je Mahlzeit nach dem Training (ISSN Position Stand 2017)
+
+
+def day_feedback(info, totals, burned=0, trained=False):
     """Rueckmeldung zum Tag, hoechstens zwei kurze Saetze: Kalorien und Eiweiss.
-    [{"tone": "good"|"info"|"warn", "text": ...}]. Ohne Eintraege oder Ziel kommt nichts."""
+    [{"tone": "good"|"info"|"warn", "text": ...}]. Ohne Eintraege oder Ziel kommt nichts.
+    `trained`: die Einheit des Tages ist schon erledigt (nur fuer heute sinnvoll) – dann zielt
+    der Eiweiss-Hinweis auf die naechste Mahlzeit statt auf "nach dem Training"."""
     g = info["goals"]
     if not g.get("kcal") or not totals["kcal"]:
         return []
@@ -356,11 +361,33 @@ def day_feedback(info, totals, burned=0):
     if g.get("protein"):
         missing = round(g["protein"] - totals["protein"])
         if missing > g["protein"] * (1 - PROTEIN_HIT):
-            after = " – am besten nach dem Training" if info.get("day_type") == "training" else ""
+            after = ""
+            if info.get("day_type") == "training":
+                after = (f" – nach der Einheit jetzt eine eiweißreiche Mahlzeit ({POST_WORKOUT_PROTEIN})"
+                         if trained else " – am besten nach dem Training")
             out.append({"tone": "info", "text": f"Noch {missing} g Eiweiß{after}."})
         else:
             out.append({"tone": "good", "text": "Eiweißziel erreicht."})
     return out
+
+
+def _signed(v, unit):
+    return f"{'+' if v > 0 else '−'}{abs(v)} {unit}"
+
+
+def _previous_week(profile_id, start):
+    """Mittelwerte der sieben Tage vor `start` (alle abgeschlossen), nur Tage mit Eintraegen.
+    Eine Abfrage, ohne Tagesziele: fuer den Vergleich reichen die gegessenen Mengen."""
+    rows = [r for r in db.rows(
+        "SELECT date, SUM(kcal) AS kcal, SUM(protein) AS protein FROM food_log"
+        " WHERE profile_id=? AND date BETWEEN ? AND ? GROUP BY date",
+        (profile_id, (start - timedelta(days=WEEK_DAYS)).isoformat(), (start - timedelta(days=1)).isoformat()))
+        if r["kcal"]]
+    if len(rows) < MIN_WEEK_LOGGED:
+        return None
+    n = len(rows)
+    return {"avg_kcal": round(sum(r["kcal"] for r in rows) / n),
+            "avg_protein": round(sum(r["protein"] or 0 for r in rows) / n), "counted": n}
 
 
 def week(profile, end_iso):
@@ -385,8 +412,8 @@ def week(profile, end_iso):
                      "logged": bool(row and row["kcal"]), "open": d >= today.isoformat()})
     counted = [d for d in days if d["logged"] and not d["open"] and d["goal_kcal"]]
     out = {"from": start.isoformat(), "to": end.isoformat(), "days": days, "counted": len(counted),
-           "avg_kcal": None, "avg_protein": None, "goal_kcal": None, "kcal_ok": 0, "protein_ok": 0,
-           "text": []}
+           "avg_kcal": None, "avg_protein": None, "goal_kcal": None, "goal_protein": None,
+           "kcal_ok": 0, "protein_ok": 0, "previous": None, "text": []}
     if len(counted) < MIN_WEEK_LOGGED:
         out["text"] = [f"Für eine Wochenbilanz fehlen noch Einträge: {len(counted)} von {WEEK_DAYS} Tagen "
                        f"sind abgeschlossen und eingetragen (mindestens {MIN_WEEK_LOGGED})."]
@@ -404,9 +431,52 @@ def week(profile, end_iso):
         texts.append("Das ist deutlich unter dem Ziel – oder es fehlen Einträge.")
     elif ratio > HIGH_AVG:
         texts.append("Das ist deutlich über dem Ziel.")
+    if with_protein:
+        out["goal_protein"] = round(sum(d["goal_protein"] for d in with_protein) / len(with_protein))
+        avg_p = round(sum(d["protein"] for d in with_protein) / len(with_protein))
+        texts.append(f"Eiweiß im Schnitt {avg_p} g bei {out['goal_protein']} g Ziel.")
     texts.append(f"Kalorienziel an {out['kcal_ok']} von {n} Tagen getroffen"
                  + (f", Eiweißziel an {out['protein_ok']} von {len(with_protein)}." if with_protein else "."))
+    prev = out["previous"] = _previous_week(profile["id"], start)
+    if prev:
+        dk, dp = out["avg_kcal"] - prev["avg_kcal"], out["avg_protein"] - prev["avg_protein"]
+        # Unterschiede innerhalb des Ziel-Korridors sind Alltagsschwankung, kein Trend
+        if abs(dk) <= out["goal_kcal"] * KCAL_CORRIDOR:
+            texts.append(f"Kalorien etwa wie in den 7 Tagen davor (Ø {prev['avg_kcal']} kcal), "
+                         f"Eiweiß {_signed(dp, 'g') if dp else '±0 g'}.")
+        else:
+            texts.append(f"Gegenüber den 7 Tagen davor: {_signed(dk, 'kcal')} und "
+                         f"{_signed(dp, 'g') if dp else '±0 g'} Eiweiß im Schnitt.")
     out["text"] = texts
+    return out
+
+
+def recent_meals(profile_id, before_iso, limit=6, days=30):
+    """Zuletzt gegessene Mahlzeiten (mindestens zwei Lebensmittel) aus dem Tagebuch, zum
+    Wiedereintragen mit einem Tipp – mit den damals gegessenen Mengen. Neueste zuerst; gleiche
+    Zusammenstellungen (Lebensmittel + Menge) nur einmal. Schnelleintraege bleiben draussen:
+    sie haben kein Lebensmittel, aus dem sich die Werte neu rechnen liessen. Gezaehlt wird nur
+    vor `before_iso`, denn heutige Mahlzeiten stehen ohnehin auf der Seite."""
+    start = (date.fromisoformat(before_iso) - timedelta(days=days)).isoformat()
+    rows = db.rows("SELECT id, date, meal, food_id, grams FROM food_log WHERE profile_id=? AND date>=? AND date<?"
+                   " AND food_id IS NOT NULL AND grams>0 ORDER BY date DESC, id", (profile_id, start, before_iso))
+    groups = {}
+    for r in rows:
+        groups.setdefault((r["date"], r["meal"]), []).append(r)
+    foods = db.rows_by_ids("foods", [r["food_id"] for r in rows])
+    out, seen = [], set()
+    for (day_iso, meal), entries in groups.items():   # dict behaelt die Reihenfolge: neueste Tage zuerst
+        items = [{"food_id": e["food_id"], "grams": e["grams"], "name": foods[e["food_id"]]["name"],
+                  **portion(foods[e["food_id"]], e["grams"])} for e in entries if e["food_id"] in foods]
+        key = tuple(sorted((i["food_id"], i["grams"]) for i in items))
+        if len(items) < 2 or key in seen:
+            continue
+        seen.add(key)
+        out.append({"date": day_iso, "meal": meal, "label": MEALS.get(meal, meal), "items": items,
+                    "kcal": round(sum(i["kcal"] for i in items)),
+                    "protein": round(sum(i["protein"] for i in items))})
+        if len(out) >= limit:
+            break
     return out
 
 
