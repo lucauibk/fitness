@@ -126,3 +126,5 @@
 .nutri-top .nm.lead .nutri-bar::-webkit-progress-bar { background: var(--surface-3); }
 .food-row .row-main { flex: 1 1 40%; min-width: 0; }
 .food-row .food-kcal { flex: 0 1 50%; text-align: right; }
+/* Mahlzeit von neulich: viele Zutaten nicht ueber halbe Bildschirme laufen lassen */
+.meal-again .row-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
