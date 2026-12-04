@@ -846,6 +846,19 @@ def split_detail(split_id):
     return split
 
 
+def list_splits(profile_id):
+    """Alle Splits eines Profils mit ihren Tagen (ohne Uebungen) – zwei Abfragen auf einer
+    Verbindung statt einer je Split. Jeder neue Plan legt einen Split an, die Liste waechst also."""
+    with connect() as c:
+        out = [dict(r) for r in c.execute(
+            "SELECT * FROM splits WHERE profile_id=? ORDER BY id", (profile_id,))]
+        days = _grouped(c, "SELECT * FROM split_days WHERE split_id IN ({ids}) ORDER BY position, id",
+                        "split_id", [s["id"] for s in out])
+    for s in out:
+        s["days"] = [day_out(d) for d in days.get(s["id"], [])]
+    return out
+
+
 def list_rows_where(table, column, value, order="id"):
     return rows(f"SELECT * FROM {table} WHERE {column}=? ORDER BY {order}", (value,))
 
