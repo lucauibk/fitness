@@ -263,3 +263,52 @@ def test_rezept_zutaten_in_einer_abfrage(zaehler):
     assert out["kcal"] == round(sum(100 + i for i in range(8)) / 8, 1)
     with pytest.raises(recipes.RecipeError):
         recipes.compute([{"food_id": 10 ** 9, "grams": 100}], portions=1)
+
+
+# ------------------------------------------------------- Split-Liste gebuendelt laden
+
+def _alt_list_splits(profile_id):
+    """Fruehere Umsetzung in /api/splits (eine Abfrage je Split) als Referenz."""
+    out = db.list_rows_where("splits", "profile_id", profile_id, "id")
+    for s in out:
+        s["days"] = [db.day_out(d) for d in
+                     db.list_rows_where("split_days", "split_id", s["id"], "position, id")]
+    return out
+
+
+def test_list_splits_gleiches_ergebnis_mit_zwei_abfragen(profile_id, zaehler):
+    # Jeder neue Plan legt einen Split an – hier zwoelf, einer davon ganz ohne Tage
+    for n in range(11):
+        _split_mit_tagen(profile_id, tage=1 + n % 6, je_tag=2)
+    with db.connect() as c:
+        c.execute("INSERT INTO splits (profile_id, name, active, created_at) VALUES (?,?,0,?)",
+                  (profile_id, "Ohne Tage", db.now()))
+    zaehler["reset"]()
+    neu = db.list_splits(profile_id)
+    assert zaehler["verbindungen"] == 1
+    assert zaehler["selects"] == 2          # vorher 1 + 12 Abfragen auf 13 Verbindungen
+    assert neu == _alt_list_splits(profile_id)
+    assert len(neu) == 12 and neu[-1]["days"] == []
+    assert all(isinstance(d["weekdays"], list) and "weekday" not in d for s in neu for d in s["days"])
+
+
+def test_list_splits_nur_eigenes_profil(profile_id, zaehler):
+    _split_mit_tagen(profile_id, tage=2, je_tag=1)
+    with db.connect() as c:
+        fremd = c.execute("INSERT INTO profiles (name, created_at) VALUES (?, ?)",
+                          (f"Test-{os.urandom(4).hex()}", db.now())).lastrowid
+    _split_mit_tagen(fremd, tage=3, je_tag=1)
+    assert [len(s["days"]) for s in db.list_splits(profile_id)] == [3]   # 2 Tage + der leere
+    zaehler["reset"]()
+    assert db.list_splits(10 ** 9) == []
+    assert zaehler["selects"] == 1
+
+
+def test_api_splits_liefert_liste(profile_id):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    split = _split_mit_tagen(profile_id, tage=2, je_tag=1)
+    res = TestClient(app).get("/api/splits", params={"profile": profile_id})
+    assert res.status_code == 200
+    assert res.json() == _alt_list_splits(profile_id)
+    assert res.json()[0]["id"] == split
