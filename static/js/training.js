@@ -9,6 +9,7 @@ import { openCoach } from "./coach.js";
 import { openExercise } from "./uebungen.js";
 import { nextLabel, nextSet, nextTraining } from "./naechster.js";
 import { rememberRest, restFor, restNote, restSubject } from "./pause.js";
+import { durationText, minutesBetween, staleEnd } from "./dauer.js";
 
 let root;
 let today = null;     // /api/today fuer den Startbildschirm
@@ -69,11 +70,7 @@ export function startDraft(day) {
   return draft;
 }
 
-function elapsed(draft) {
-  const ms = Date.now() - new Date(draft.started_at).getTime();
-  const min = Math.max(0, Math.floor(ms / 60000));
-  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, "0")} min`;
-}
+const elapsed = (draft) => durationText(minutesBetween(draft.started_at, Date.now()));
 
 const doneCount = (draft) => draft.exercises
   .reduce((n, e) => n + e.sets.filter((s) => s.done).length, 0);
@@ -743,12 +740,40 @@ async function finish() {
     toast("Noch kein Satz abgehakt.", { error: true });
     return;
   }
+  // Letzter Haken lange her: wohl vergessen zu beenden – Ende beim letzten Satz anbieten.
+  const stale = staleEnd(draft);
+  if (stale) return askEnd(stale, (end) => save(draft, sets, end));
+  return save(draft, sets, new Date().toISOString());
+}
+
+const clock = (ms) => new Date(ms).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+
+/** Rückfrage, wenn die Einheit nach dem letzten Satz weiterlief. Ohne Wahl (Schließen) wird
+ *  nichts gespeichert – der Entwurf bleibt offen. */
+function askEnd(stale, done) {
+  const now = Date.now();
+  const draft = getDraft();
+  const full = draft ? durationText(minutesBetween(draft.started_at, now)) : "";
+  const sheet = openSheet({
+    title: "Wann war Schluss?",
+    body: `<p>Dein letzter Satz war um <b>${clock(stale.lastSet)}</b> Uhr. Bis jetzt wären es
+        ${full} – mit Ende nach dem letzten Satz ${durationText(stale.minutes)}.</p>
+      <p class="hint">Die Dauer fließt in die Auswertung ein (z. B. ob die Pausen zu lang waren).</p>`,
+    footer: `<button type="button" class="btn ghost" data-end-now>Jetzt (${clock(now)})</button>
+      <button type="button" class="btn primary grow" data-end-last>${icon("check")} Ende ${clock(new Date(stale.end).getTime())}</button>`,
+  });
+  const pick = (end) => () => { closeSheet(); done(end); };
+  $("[data-end-last]", sheet).addEventListener("click", pick(stale.end));
+  $("[data-end-now]", sheet).addEventListener("click", pick(new Date(now).toISOString()));
+}
+
+async function save(draft, sets, finishedAt) {
   const body = {
     profile_id: draft.profile_id || getProfile(),
     split_day_id: draft.split_day_id,
     title: draft.title,
     started_at: draft.started_at,
-    finished_at: new Date().toISOString(),
+    finished_at: finishedAt,
     notes: draft.notes || null,
     client_id: draft.client_id,
     sets,
@@ -987,7 +1012,8 @@ export async function mount(el) {
         row.querySelector('[data-field="reps"]').focus();
         return;
       }
-      const res = updateSet(i, j, (s) => { s.done = !s.done; });
+      // done_at bleibt auf dem Gerät: daraus schlägt "Beenden" das Ende vor, falls es vergessen wurde (dauer.js)
+      const res = updateSet(i, j, (s) => { s.done = !s.done; s.done_at = s.done ? new Date().toISOString() : null; });
       // Nach dem letzten Satz der Einheit keine Pause mehr – als Naechstes kommt "Beenden".
       const d = getDraft();
       const allDone = d && doneCount(d) === totalCount(d);
