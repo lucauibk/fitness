@@ -310,6 +310,15 @@ def budget(goals, burned_kcal):
     return goal + (burned_kcal or 0) if goal else 0
 
 
+def water_total(profile_id, day_iso):
+    """Getrunken an diesem Tag: Eintraege in Reihenfolge, die Summe faellt nie unter 0 – wie die Anzeige.
+    Ein Minus auf leerem Tag (vor der Begrenzung beim Speichern moeglich) frisst so spaetere Eintraege nicht."""
+    total = 0
+    for r in db.rows("SELECT ml FROM water_log WHERE profile_id=? AND date=? ORDER BY id", (profile_id, day_iso)):
+        total = max(0, total + (r["ml"] or 0))
+    return total
+
+
 def day(profile_id, day_iso):
     # Portion des Lebensmittels mitliefern, damit ein Eintrag in Portionen bearbeitet werden kann
     from .portions import units
@@ -322,11 +331,10 @@ def day(profile_id, day_iso):
                  "kcal": round(sum(e["kcal"] or 0 for e in entries if e["meal"] == k)),
                  "totals": sums([e for e in entries if e["meal"] == k])}
              for k, v in MEALS.items()}
-    water = db.one("SELECT COALESCE(SUM(ml), 0) AS ml FROM water_log WHERE profile_id=? AND date=?",
-                   (profile_id, day_iso))["ml"]
+    water = water_total(profile_id, day_iso)
     burned = db.one("SELECT COALESCE(SUM(kcal), 0) AS kcal FROM cardio WHERE profile_id=? AND date=?",
                     (profile_id, day_iso))["kcal"]
-    return {"date": day_iso, "meals": meals, "totals": sums(entries), "water_ml": max(0, water),
+    return {"date": day_iso, "meals": meals, "totals": sums(entries), "water_ml": water,
             "burned_kcal": round(burned or 0)}
 
 
