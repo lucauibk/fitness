@@ -28,7 +28,12 @@ def main(dry_run=False):
     failed = 0
     for p in db.rows("SELECT id FROM profiles ORDER BY id"):
         pid = p["id"]
-        ctx = coach.context(pid)
+        try:
+            ctx = coach.context(pid)
+        except Exception:            # ein kaputter Kontext darf die weiteren Profile nicht aufhalten
+            log.exception("Profil %s: Kontext fehlgeschlagen", pid)
+            failed += 1
+            continue
         if not ctx:
             log.info("Profil %s: kein Plan, übersprungen", pid)
             continue
