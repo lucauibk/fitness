@@ -598,6 +598,10 @@ def api_patch_workout(workout_id: int, body: WorkoutPatch, background: Backgroun
     w = _found(db.get_row("workouts", workout_id))
     if w["profile_id"] != profile_id:
         raise HTTPException(403, "Diese Einheit gehört zu einem anderen Profil.")
+    # Ein Satz ohne Wiederholungen ist nicht absolviert (POST verwirft solche Saetze). Beim
+    # Korrigieren darf keiner entstehen – die Progression wuerde ihn als Fehlschlag werten.
+    if any(not s.reps for s in body.sets or []):
+        raise HTTPException(400, "Bitte bei jedem Satz die Wiederholungen eintragen (mindestens 1).")
     with db.connect() as c:
         if body.notes is not None:
             c.execute("UPDATE workouts SET notes=? WHERE id=?", (body.notes, workout_id))
