@@ -738,3 +738,35 @@ def test_missing_internet_is_reported(monkeypatch):
         assert "kein Internet" in str(e)
     else:
         raise AssertionError("FoodError erwartet")
+
+
+# ------------------------------------------------------------- Wasser: Minus-Taste
+def test_wasser_minus_am_leeren_tag_frisst_spaeteren_eintrag_nicht(profile_id):
+    """Leerer Tag, „−250“ (Anzeige 0), dann „+250“: getrunken sind 250 ml, auch nach dem Neuladen."""
+    from app.routes import nutrition as routes
+    day = "2026-03-02"
+    routes.add_water(routes.WaterIn(profile_id=profile_id, ml=-250, date=day, client_id="w-minus"))
+    routes.add_water(routes.WaterIn(profile_id=profile_id, ml=250, date=day, client_id="w-plus"))
+    assert nutrition.day(profile_id, day)["water_ml"] == 250
+
+
+def test_wasser_minus_nur_bis_zur_tagessumme(profile_id):
+    """Minus zieht höchstens ab, was an dem Tag schon getrunken wurde; gespeichert wird genau das."""
+    from app.routes import nutrition as routes
+    day = "2026-03-03"
+    routes.add_water(routes.WaterIn(profile_id=profile_id, ml=250, date=day, client_id="w1"))
+    minus = routes.add_water(routes.WaterIn(profile_id=profile_id, ml=-500, date=day, client_id="w2"))
+    assert minus["entry"]["ml"] == -250
+    routes.add_water(routes.WaterIn(profile_id=profile_id, ml=500, date=day, client_id="w3"))
+    assert nutrition.day(profile_id, day)["water_ml"] == 500
+    # Nachsenden aus dem Ausgang bleibt doppelfest und zieht nicht noch einmal ab
+    again = routes.add_water(routes.WaterIn(profile_id=profile_id, ml=-500, date=day, client_id="w2"))
+    assert again["created"] is False and nutrition.day(profile_id, day)["water_ml"] == 500
+
+
+def test_wasser_alte_negative_eintraege_werden_wie_angezeigt_gezaehlt(profile_id):
+    """Schon gespeicherte Minus-Einträge auf leerem Tag (vor dem Fix) zählen wie damals angezeigt: ab 0."""
+    day = "2026-03-04"
+    for ml in (-250, -250, 250, 500, -250):
+        db.insert_row("water_log", {"profile_id": profile_id, "date": day, "ml": ml})
+    assert nutrition.day(profile_id, day)["water_ml"] == 500

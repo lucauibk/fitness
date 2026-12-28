@@ -78,8 +78,16 @@ class WaterIn(BaseModel):
 @router.post("/water-log")
 def add_water(body: WaterIn):
     profile_id = current_profile(body.profile_id)
+    day = _day(body.date)
+    ml = body.ml
+    if ml < 0:      # Minus nur bis zur Tagessumme – sonst frisst es den naechsten Eintrag
+        if body.client_id:
+            have = db.one("SELECT id FROM water_log WHERE client_id=?", (body.client_id,))
+            if have:    # Nachsenden aus dem Ausgang: vorhandenen Eintrag zurueckgeben, nichts neu rechnen
+                return {"entry": db.get_row("water_log", have["id"]), "created": False}
+        ml = max(ml, -nutrition.water_total(profile_id, day))
     row, created = insert_once("water_log", {
-        "profile_id": profile_id, "date": _day(body.date), "ml": body.ml,
+        "profile_id": profile_id, "date": day, "ml": ml,
         "client_id": body.client_id})
     return {"entry": row, "created": created}
 
