@@ -155,7 +155,7 @@ function openWorkout(id) {
       <form id="editForm" class="form">
         ${w.sets.map((s) => `<div class="field-row" data-set-id="${s.id}">
           <label class="field">${esc(s.exercise)} · Satz ${s.set_no}<input type="number" inputmode="numeric"
-            min="0" max="1000" step="1" value="${s.reps ?? ""}" data-edit-reps placeholder="Whd."></label>
+            min="1" max="1000" step="1" value="${s.reps ?? ""}" data-edit-reps placeholder="Whd." required></label>
           <label class="field">${s.unit === "koerper" ? "kg extra" : "kg"}<input type="number" inputmode="decimal"
             min="0" max="1000" step="0.5" value="${s.weight ?? ""}" data-edit-weight></label>
         </div>`).join("")}
