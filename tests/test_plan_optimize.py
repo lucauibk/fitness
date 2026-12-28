@@ -190,3 +190,24 @@ def test_restructure_rejects_other_profile_and_taken_weekday(profile_id):
     assert apply(other, st["action"]).status_code == 400
     ops = [dict(op, weekdays=[0]) if op["op"] == "add_day" else op for op in st["action"]["ops"]]
     assert apply(profile_id, {**st["action"], "ops": ops}).status_code == 400              # Montag ist schon OK
+
+
+# ------------------------------------------------------------------ Mini-Plaene ohne Geschwistertag
+OK2 = [("OK A", "0", [("Bankdrücken", 3), ("Latzug", 3), ("Rudern Kabel", 3), ("Seitheben", 3), ("SZ-Curls", 3)]),
+       ("OK B", "3", [("Schrägbankdrücken Kurzhantel", 3), ("Klimmzüge", 3), ("Butterfly", 3),
+                      ("Trizepsdrücken Kabel", 3), ("Hammercurls", 3)])]
+UK2 = [("UK A", "0", [("Beinpresse", 3), ("Rumänisches Kreuzheben", 3), ("Beinbeuger", 3), ("Wadenheben", 3),
+                      ("Crunches", 3)]),
+       ("UK B", "3", [("Hip Thrust", 3), ("Beinstrecker", 3), ("Wadenheben", 3), ("Beinheben hängend", 3),
+                      ("Crunches", 3)])]
+
+
+@pytest.mark.parametrize("days", [OK2, UK2], ids=["zwei-OK", "zwei-UK"])
+def test_plan_without_sibling_day_does_not_crash(profile_id, days):
+    """Zwei reine Oberkoerper- (bzw. Unterkoerper-)Tage: der neue Tag hat keinen Geschwistertag.
+    Frueher ueberschrieb die Schleife dort die Liste `short` mit einer Zahl → TypeError im Plan-Check."""
+    build(profile_id, days)
+    res = analysis.analyze(profile_id)
+    assert "suggestions" in res
+    r = client.get("/api/plan/analyze", params={"profile": profile_id})
+    assert r.status_code == 200

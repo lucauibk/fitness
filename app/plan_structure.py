@@ -373,9 +373,9 @@ def _propose(profile, split, ctx, m, overflow, kind, template, need, long_days, 
         patterns = []
         for p in splits.TEMPLATES[template]:
             g = muscles.PATTERN_GROUP[p]
-            short = ctx["target"][g] - m["week1"][g]
+            gap = ctx["target"][g] - m["week1"][g]          # nicht `short`: die Liste brauchen wir unten noch
             missing = ctx["target"][g] and not m["week1"][g]
-            if p not in patterns and g not in covered and (g in need or short >= 2 or missing):
+            if p not in patterns and g not in covered and (g in need or gap >= 2 or missing):
                 patterns.append(p)
         for g in overflow:          # Muskeln ohne Platz, die die Vorlage nicht kennt (z. B. Waden am Ganzkoerper-Tag)
             if g not in covered and not any(muscles.PATTERN_GROUP[p] == g for p in patterns):
