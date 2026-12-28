@@ -364,11 +364,7 @@ def api_delete_exercise(exercise_id: int):
 # --------------------------------------------------------------- Splits
 @app.get("/api/splits")
 def api_splits(profile_id: int = Depends(current_profile)):
-    out = db.list_rows_where("splits", "profile_id", profile_id, "id")
-    for s in out:
-        s["days"] = [db.day_out(d) for d in
-                     db.list_rows_where("split_days", "split_id", s["id"], "position, id")]
-    return out
+    return db.list_splits(profile_id)
 
 
 @app.get("/api/splits/{split_id}")
