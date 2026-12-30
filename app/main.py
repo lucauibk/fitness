@@ -325,7 +325,8 @@ def api_export(kind: Literal[tuple(export.EXPORTS)], profile_id: int = Depends(c
 # -------------------------------------------------------------- Übungen
 @app.get("/api/exercises")
 def api_exercises():
-    return db.list_rows("exercises", order="muscle_group, name")
+    # weight_step: Plus/Minus-Tasten, wenn die Übung frei in eine Einheit kommt
+    return [{**e, "weight_step": stats.weight_step(e)} for e in db.list_rows("exercises", order="muscle_group, name")]
 
 
 def _with_kind(data):
@@ -775,7 +776,7 @@ def api_wizard_alternatives(pattern: Pattern, exclude: str = Query("", max_lengt
                             profile_id: int = Depends(current_profile)):
     ids = [int(x) for x in exclude.split(",") if x.strip().isdigit()]
     injuries = injuries_from((db.get_row("profiles", profile_id) or {}).get("limitations"))
-    return generate.alternatives(pattern, ids, injuries)
+    return [{**e, "weight_step": stats.weight_step(e)} for e in generate.alternatives(pattern, ids, injuries)]
 
 
 def _plan_dict(plan: PlanIn):
