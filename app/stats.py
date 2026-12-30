@@ -351,6 +351,14 @@ def rotation_day(profile_id, split):
     return days[(ids.index(last["split_day_id"]) + 1) % len(days)]
 
 
+def weight_step(exercise, last=None, weight=None):
+    """Kleinster sinnvoller Gewichtssprung fuer eine Uebung (Kurzhantel 1/2 kg, Maschine 2,5/5 kg …).
+    Bezug ist das schwerste Gewicht vom letzten Mal, sonst der Vorschlag – wie in der Progression."""
+    from .planner import progression
+    top = max((x["weight"] or 0 for x in last or []), default=0) or weight
+    return progression.step_for(exercise.get("equipment_type"), exercise.get("pattern"), top)
+
+
 def day_plan(profile_id, day, split=None):
     """Ein Trainingstag mit letzten Werten und Vorschlägen je Übung – nach Blockwoche.
     `split`: schon geladener aktiver Split, spart das erneute Laden in blocks.ensure."""
@@ -366,6 +374,7 @@ def day_plan(profile_id, day, split=None):
         s = suggest(profile_id, ex, item["target_sets"],
                     item["target_reps_min"], item["target_reps_max"],
                     rir=st["rir"] if st else 2, deload=bool(st and st["deload"]), ctx=ctx)
+        info = ctx["exercises"].get(item["exercise_id"]) or {}
         items.append({
             "split_exercise_id": item["id"], "exercise_id": item["exercise_id"],
             "name": item["name"], "unit": item["unit"], "muscle_group": item["muscle_group"],
@@ -374,6 +383,8 @@ def day_plan(profile_id, day, split=None):
             "target_reps_min": item["target_reps_min"], "target_reps_max": item["target_reps_max"],
             "target_weight": item["target_weight"], "notes": item["notes"],
             "rest_seconds": item.get("rest_seconds"),
+            # Schrittweite der Plus/Minus-Tasten in der Einheit – dieselbe wie bei der Progression
+            "weight_step": weight_step(info, s["last"], s["weight"]),
             "last": s["last"], "suggest": {"reps": s["reps"], "weight": s["weight"],
                                            "reason": s["reason"],
                                            "raise_weight": s["raise_weight"], "status": s.get("status"),

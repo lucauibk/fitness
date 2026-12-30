@@ -50,6 +50,7 @@ export function startDraft(day) {
       kind: e.kind,
       pattern: e.pattern,
       rest: e.rest_seconds || null,
+      step: e.weight_step || null,   // Gewichtssprung der Tasten (Kurzhantel 1 kg, Beinpresse 5 kg …)
       adjusted: e.adjusted || null,
       estimate: Boolean(e.suggest?.estimate),   // erstes Mal: Startgewicht ist geschätzt, Tasten kalibrieren
       reps_min: e.target_reps_min,
@@ -183,17 +184,22 @@ function rpeSummary(ex) {
   return s?.rpe ? `<p class="hint rpe-sum">Anstrengung RPE ${s.rpe}</p>` : "";
 }
 
-/** Plus/Minus für den aktuellen Satz: Wiederholungen ±1, Gewicht ±2,5 – ohne Tastatur. Nur Feld
- *  und Entwurf werden gepatcht, nichts wird neu gezeichnet. */
+/** Gewichtssprung einer Übung: vom Server (Gerät und Last), in alten Entwürfen 2,5 kg. */
+const weightStep = (ex) => ex.step || 2.5;
+const kgText = (n) => `${String(n).replace(".", ",")} Kilo`;
+
+/** Plus/Minus für den aktuellen Satz: Wiederholungen ±1, Gewicht ± Schrittweite der Übung – ohne
+ *  Tastatur. Nur Feld und Entwurf werden gepatcht, nichts wird neu gezeichnet. */
 function stepsHtml(ex, exIndex, cur) {
   const s = ex.sets[cur];
   if (!s) return `<div class="set-steps" data-steps="${exIndex}"></div>`;
-  const kgLabel = ex.unit === "koerper" ? "kg extra" : "kg";
+  const step = weightStep(ex);
+  const kgLabel = `${ex.unit === "koerper" ? "kg extra" : "kg"} <small class="step-size">±${String(step).replace(".", ",")}</small>`;
   const btn = (field, delta, name, label) => `<button type="button" class="icon-btn tonal-icon" data-step-field="${field}"
     data-delta="${delta}" data-ex="${exIndex}" data-set="${cur}" aria-label="${name}">${icon(label)}</button>`;
   return `<div class="set-steps" data-steps="${exIndex}">
     <div class="step-group" role="group" aria-label="Wiederholungen">${btn("reps", -1, "Eine Wiederholung weniger", "minus")}<span>Whd.</span>${btn("reps", 1, "Eine Wiederholung mehr", "plus")}</div>
-    <div class="step-group" role="group" aria-label="Gewicht">${btn("weight", -2.5, "2,5 Kilo weniger", "minus")}<span>${kgLabel}</span>${btn("weight", 2.5, "2,5 Kilo mehr", "plus")}</div>
+    <div class="step-group" role="group" aria-label="Gewicht">${btn("weight", -step, `${kgText(step)} weniger`, "minus")}<span>${kgLabel}</span>${btn("weight", step, `${kgText(step)} mehr`, "plus")}</div>
   </div>`;
 }
 
@@ -523,7 +529,7 @@ function addExercise() {
       closeSheet();
       update((d) => d.focus = d.exercises.push({
         exercise_id: ex.id, name: ex.name, unit: ex.unit, pattern: ex.pattern, kind: ex.kind,
-        reps_min: 8, reps_max: 12, last: [],
+        step: ex.weight_step || null, reps_min: 8, reps_max: 12, last: [],
         sets: [{ set_no: 1, reps: null, weight: null, rpe: null, done: false }],
       }) - 1);
     });
@@ -590,7 +596,7 @@ async function openSwap(exIndex) {
 /** Uebung in der laufenden Einheit tauschen: neue Uebung, Saetze leer (das alte Gewicht passt nicht). */
 function swapInDraft(e, alt) {
   Object.assign(e, { exercise_id: alt.id, name: alt.name, unit: alt.unit,
-    pattern: alt.pattern, kind: alt.kind, last: [], adjusted: null, estimate: false });
+    pattern: alt.pattern, kind: alt.kind, step: alt.weight_step || null, last: [], adjusted: null, estimate: false });
   e.sets = e.sets.map((s, i) => ({ set_no: i + 1, reps: null, weight: null, rpe: null,
     warmup: s.warmup, done: false }));
 }
@@ -1065,7 +1071,7 @@ export async function mount(el) {
         if (last) last.rpe = { easy: 6, ok: 8, hard: 10 }[calib.dataset.level];
         // 0 kg (Körpergewicht) bleibt 0; „leicht“/„zu schwer“ ändert mindestens um einen Schritt
         ex.sets.filter((x) => !x.done && x.weight > 0).forEach((x) => {
-          const step = x.weight < 20 ? 1 : 2.5;
+          const step = ex.step || (x.weight < 20 ? 1 : 2.5);
           let w = Math.round((x.weight * factor) / step) * step;
           if (factor > 1) w = Math.max(w, x.weight + step);
           if (factor < 1) w = Math.min(w, x.weight - step);

@@ -46,6 +46,7 @@
 .set-steps { display: flex; justify-content: space-between; gap: var(--s3); margin-top: var(--s2); min-height: var(--tap); }
 .step-group { flex: 1; display: flex; align-items: center; justify-content: space-between; gap: var(--s2); padding: 2px; border-radius: var(--r2); background: var(--surface-2); }
 .step-group span { color: var(--muted); font-size: var(--fs-sm); }
+.step-group .step-size { font-size: inherit; opacity: .75; font-variant-numeric: tabular-nums; }
 .rpe-sum { margin: var(--s2) 0 0; }
 .menu-sep { margin: var(--s3) 0 var(--s1); padding: 0 var(--s2); color: var(--muted); font-size: var(--fs-xs); font-weight: var(--fw-semibold); text-transform: uppercase; letter-spacing: .04em; }
 .sticky-actions .btn.grow { flex: 1; }
