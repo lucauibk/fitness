@@ -55,17 +55,24 @@ def _item_out(item, bal, rate):
             "workouts_left": math.ceil(missing / rate) if rate and missing else 0}
 
 
-def items(profile_id):
-    return db.rows("SELECT * FROM wishlist WHERE profile_id=? ORDER BY bought_at IS NOT NULL,"
+# Alle Spalten ausser dem Foto: Das Base64-Bild ist mehrere 100 KB gross und wird fuer die
+# Heute-Karte gar nicht gebraucht – es soll dort nicht einmal aus der DB gelesen werden.
+_COLS_NO_IMAGE = ", ".join(["id"] + [c for c in db.WRITABLE["wishlist"] if c != "image"])
+
+
+def items(profile_id, images=True):
+    cols = "*" if images else _COLS_NO_IMAGE
+    return db.rows(f"SELECT {cols} FROM wishlist WHERE profile_id=? ORDER BY bought_at IS NOT NULL,"
                    " position, id", (profile_id,))
 
 
-def status(profile_id):
-    """Topfstand, Wunschliste und das naechste Ziel (erstes offenes Teil der Liste)."""
-    profile = db.get_row("profiles", profile_id)
+def status(profile_id, profile=None, images=True):
+    """Topfstand, Wunschliste und das naechste Ziel (erstes offenes Teil der Liste).
+    images=False laesst die Fotos weg (Heute-Karte); ein schon geladenes Profil wird weiterverwendet."""
+    profile = profile or db.get_row("profiles", profile_id)
     rate = profile.get("reward_per_workout")
     bal = balance(profile)
-    rows = items(profile_id)
+    rows = items(profile_id, images)
     open_items = [_item_out(r, bal, rate) for r in rows if not r["bought_at"]]
     # Ortszeit wie ueberall in der App: eine Einheit um 00:30 gehoert zum neuen Tag
     today_n = sum(1 for r in db.rows(f"SELECT COALESCE(w.started_at, w.finished_at) AS at {_COUNTED}",
@@ -87,8 +94,9 @@ def card(profile_id):
     profile = db.get_row("profiles", profile_id)
     if not (profile or {}).get("reward_per_workout"):
         return None
-    full = status(profile_id)
-    # Das Foto (Base64, mehrere 100 KB) bleibt draussen: "Heute" laedt oft neu, und die
-    # Karte zeigt nur Name, Preis und Fortschritt. Das Sheet holt sich die volle Liste.
-    goal = {k: v for k, v in full["goal"].items() if k != "image"} if full["goal"] else None
-    return {k: full[k] for k in ("rate", "balance", "earned_today")} | {"goal": goal, "count": len(full["open"])}
+    # Das Foto (Base64, mehrere 100 KB je Teil) bleibt draussen und wird gar nicht erst gelesen:
+    # "Heute" laedt oft neu, und die Karte zeigt nur Name, Preis und Fortschritt. Das Sheet
+    # holt sich die volle Liste samt Fotos ueber status().
+    full = status(profile_id, profile, images=False)
+    return {k: full[k] for k in ("rate", "balance", "earned_today")} | {"goal": full["goal"],
+                                                                        "count": len(full["open"])}
