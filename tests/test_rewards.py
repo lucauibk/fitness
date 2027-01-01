@@ -126,3 +126,54 @@ def test_heute_karte_ohne_foto(profile_id):
     assert card["goal"]["name"] == "Jeans"
     assert "image" not in card["goal"]
     assert rewards.status(profile_id)["goal"]["image"] == JPEG
+
+
+def _alte_karte(profile_id):
+    """Fruehere Umsetzung: volle Liste samt Fotos laden, Foto danach wegwerfen."""
+    full = rewards.status(profile_id)
+    goal = {k: v for k, v in full["goal"].items() if k != "image"} if full["goal"] else None
+    return {k: full[k] for k in ("rate", "balance", "earned_today")} | {"goal": goal, "count": len(full["open"])}
+
+
+def test_heute_karte_gleich_wie_vorher(profile_id):
+    rewards.set_rate(profile_id, 5.0)
+    assert rewards.card(profile_id) == _alte_karte(profile_id)           # leere Wunschliste: Ziel None
+    _workout(profile_id)
+    _item(profile_id, name="Jeans", price=3.0, image=JPEG, link="https://example.org/jeans")
+    _item(profile_id, name="Kleid", price=80.0, image=JPEG)
+    assert rewards.card(profile_id) == _alte_karte(profile_id)
+    jeans = next(i for i in rewards.status(profile_id)["open"] if i["name"] == "Jeans")
+    routes.buy_item(jeans["id"], profile_id)                              # gekauft: faellt aus dem Ziel
+    assert rewards.card(profile_id) == _alte_karte(profile_id)
+
+
+def test_heute_karte_liest_keine_fotos_und_profil_nur_einmal(profile_id, monkeypatch):
+    """Vorher las jede Heute-Antwort alle Fotos der Wunschliste (auch gekaufte) aus der DB
+    und das Profil doppelt. Jetzt: keine Foto-Spalte, ein Profil-Lesen."""
+    import sqlite3
+    rewards.set_rate(profile_id, 5.0)
+    gross = "data:image/jpeg;base64," + "A" * (routes.MAX_IMAGE - 100)   # so gross, wie ein Foto sein darf
+    for n in range(4):
+        _item(profile_id, name=f"Teil {n}", price=50.0 + n, image=gross)
+
+    abfragen, gelesen = [], {"bytes": 0}
+    echt_connect, echt_rows = sqlite3.connect, db.rows
+
+    def connect(*a, **kw):
+        conn = echt_connect(*a, **kw)
+        conn.set_trace_callback(abfragen.append)
+        return conn
+
+    def rows(sql, params=()):
+        out = echt_rows(sql, params)
+        gelesen["bytes"] += sum(len(str(v)) for r in out for v in r.values())
+        return out
+
+    monkeypatch.setattr(db.sqlite3, "connect", connect)
+    monkeypatch.setattr(db, "rows", rows)
+    card = rewards.card(profile_id)
+    assert card["goal"]["name"] == "Teil 0" and "image" not in card["goal"]
+    wunsch = [q for q in abfragen if "FROM wishlist WHERE profile_id=" in q and "ORDER BY" in q]
+    assert wunsch and all("SELECT *" not in q and "image" not in q for q in wunsch)
+    assert sum(q.lstrip().startswith("SELECT * FROM profiles") for q in abfragen) == 1   # vorher 2
+    assert gelesen["bytes"] < 10_000                                  # vorher 4 Fotos, zusammen > 4 × MAX_IMAGE
